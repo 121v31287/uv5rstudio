@@ -34,3 +34,11 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 * **One-Click Back to Stock (`v1.1.0`):** Automatically pairs your stock `.ufw` with MM9PDY's `to-stock` recovery patch, verifies via `--port emu`, and restores Baofeng factory firmware safely.
 * **Automatic Variant Detection:** Verifies stock `.ufw` SHA-256 hashes and auto-selects `NRFB V0.05`, `NRFB V0.04`, or `NRF V0.27`.
 * **Universal Firmware & Patch Loader (`v1.2.0`):** Load and flash *any* compatible `.ufw` (including clean-room `Open-UV5R-Mini` builds) or `.patch.json` mod directly from Tab 2.
+
+## Disclaimer & Limitation of Liability
+
+**USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
+
+* **No Warranty:** This software is provided **"AS IS"**, without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and non-infringement.
+* **No Liability:** In no event shall the authors, contributors, or copyright holders be held liable for any claim, damages, hardware failure, bricked radios, data loss, or regulatory compliance issues arising from the use or misuse of this software or any firmware images generated or flashed with it.
+* **User Responsibility:** You are solely responsible for verifying your exact radio hardware/firmware version (`NRF` vs. `NRFB V0.04` vs. `NRFB V0.05`), maintaining verified backups of your stock firmware, and ensuring all transmissions comply with local amateur/commercial radio regulations.

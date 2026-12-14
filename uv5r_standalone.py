@@ -1955,5 +1955,21 @@ if __name__ == "__main__":
         _cli_entry()
     else:
         root = tk.Tk()
+        root.withdraw()
+        accepted = messagebox.askyesno(
+            "IMPORTANT SAFETY & LIABILITY DISCLAIMER",
+            "USE AT YOUR OWN RISK\n\n"
+            "Flashing custom or modified firmware can permanently brick your radio if the wrong variant "
+            "(NRF V0.27 vs. NRFB V0.04 vs. NRFB V0.05) is selected, power is lost during flashing, or an "
+            "experimental firmware fails to boot.\n\n"
+            "This software is provided 'AS IS' with NO WARRANTY. The authors and contributors are NOT "
+            "responsible for bricked radios, hardware damage, or regulatory compliance.\n\n"
+            "Do you understand and accept these risks?",
+            icon="warning"
+        )
+        if not accepted:
+            root.destroy()
+            sys.exit(0)
+        root.deiconify()
         UV5RStandaloneStudio(root)
         root.mainloop()
