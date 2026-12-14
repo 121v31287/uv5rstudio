@@ -55,6 +55,12 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 * **Boot Logo Uploader (Tab 4):** Convert PNG/JPG/BMP images to 128x128 RGB565 with live preview and upload over USB on Open-UV5R-Mini firmware.
 
 
+## What's New in v1.5.0
+* **7-Preset Theme Library & Fill All 6 (Tab 1):** One-click theme presets (`Stock Cyan`, `Royal Purple`, `Ferrite Core`, `Phosphor NVG`, `Crimson Tactical`, `Cobalt Radar`, `High-Vis Amber`) plus a **Fill All 6** button to populate all 6 slots instantly.
+* **Bundled MM9PDY 1.1.2 Patches:** Mod and `to-stock` recovery patches for `NRFB V0.05`, `NRFB V0.04`, and `NRF V0.27` are built right into the repo and `UV5R_Studio.exe`—users only need to provide their single matching `stock-*.ufw` file.
+* **CHIRP `.csv` Direct Import (Tab 3):** Convert standard CHIRP / RepeaterBook `.csv` exports directly into CHIRP-compatible `.img` files and upload them to the radio.
+* **Linux Application Menu Installer (`install_linux.sh`):** Adds a clickable **UV-5R Mini Theme & Flash Studio** launcher to Ubuntu/Debian desktop menus.
+
 ## Disclaimer & Limitation of Liability
 **USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
 
