@@ -2521,8 +2521,9 @@ class UV5RStandaloneStudio:
                 self.root.after(0, self._logo_append, "[SUCCESS] Downloaded boot logo from radio!")
                 self.root.after(0, lambda: self.logo_banner.configure(text="BOOT LOGO DOWNLOADED!", bg="#2E7D32", fg="#FFF"))
             except Exception as e:
-                self.root.after(0, self._logo_append, f"[ERROR] {e}")
-                self.root.after(0, lambda: self.logo_banner.configure(text="LOGO READ FAILED — Requires Open-UV5R-Mini Firmware", bg="#B71C1C", fg="#FFF"))
+                self.root.after(0, self._logo_append, f"[INFO] {e}")
+                self.root.after(0, lambda: self.logo_banner.configure(text="NOT SUPPORTED ON STOCK / MM9PDY — Requires Open-UV5R-Mini Firmware", bg="#E65100", fg="#FFF"))
+                self.root.after(0, lambda: messagebox.showinfo("Open-UV5R-Mini Firmware Required", "Live USB boot-logo read/upload uses the Open-UV5R-Mini serial protocol ('P'/'Q' commands), which is not present in Stock Baofeng or MM9PDY firmware.\n\nYou can still use this tab to resize images and export 128x128 RGB565 boot-picture.bin files."))
             finally:
                 self.is_running = False
 
