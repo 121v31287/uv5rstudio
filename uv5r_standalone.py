@@ -1971,7 +1971,12 @@ class UV5RStandaloneStudio:
                 self.root.iconphoto(True, self._app_icon)
             except Exception:
                 pass
-        self.root.geometry("1020x780")
+        self.root.update_idletasks()
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        w, h = min(1260, max(1080, sw - 80)), min(880, max(780, sh - 80))
+        x, y = max(0, (sw - w) // 2), max(0, (sh - h) // 2)
+        self.root.geometry(f"{w}x{h}+{x}+{y}")
+        self.root.minsize(1140, 800)
         self.root.configure(bg="#121212")
 
         self.variant_keys = list(VARIANTS.keys())
