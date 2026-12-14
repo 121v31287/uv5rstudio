@@ -2,8 +2,9 @@
 
 <table>
   <tr>
-    <td><strong>1. Theme Editor</strong><br><img src="theme_editor.png" width="420"></td>
-    <td><strong>2. Safe Flasher</strong><br><img src="flash_studio.png" width="420"></td>
+    <td><strong>1. Theme Editor</strong><br><img src="theme_editor.png" width="290"></td>
+    <td><strong>2. Safe Flasher</strong><br><img src="flash_studio.png" width="290"></td>
+    <td><strong>3. Codeplug &amp; Channel Clone</strong><br><img src="codeplug_clone.png" width="290"></td>
   </tr>
 </table>
 
