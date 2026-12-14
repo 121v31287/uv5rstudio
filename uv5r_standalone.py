@@ -1933,7 +1933,7 @@ def encode_zones_block(zones: list) -> bytes:
     return bytes(out)
 
 APP_SKINS = {
-    "Dark Slate": {"bg": "#121212", "panel": "#1A1A1A", "bar": "#1A1A24", "entry": "#262626", "log": "#0D0D0D", "fg": "#E0E0E0", "accent": "#80DEEA", "tab": "#00838F"},
+    "Dark Slate": {"bg": "#0A0C10", "panel": "#12161F", "bar": "#0F141D", "entry": "#181E2A", "log": "#07090C", "fg": "#E6EDF3", "accent": "#00E5FF", "tab": "#0097A7"},
     "Royal Purple": {"bg": "#110B1A", "panel": "#1B1229", "bar": "#231538", "entry": "#2D1C47", "log": "#0B0712", "fg": "#F3E5F5", "accent": "#CE93D8", "tab": "#7B1FA2"},
     "Midnight Navy": {"bg": "#0B121E", "panel": "#121D30", "bar": "#172640", "entry": "#1F3354", "log": "#070C14", "fg": "#E3F2FD", "accent": "#4FC3F7", "tab": "#1565C0"},
     "Phosphor NVG": {"bg": "#08120A", "panel": "#0E1F12", "bar": "#132A18", "entry": "#1A3820", "log": "#040A05", "fg": "#C8E6C9", "accent": "#00E676", "tab": "#2E7D32"},
@@ -2031,8 +2031,7 @@ class UV5RStandaloneStudio:
         self._build_flash_tab()
         self._build_codeplug_tab()
         self._build_logo_tab()
-        if self.ui_skin_var.get() != "Dark Slate":
-            self.apply_app_skin(self.ui_skin_var.get(), save=False)
+        self.apply_app_skin(self.ui_skin_var.get(), save=False)
         self._on_variant_change(initial=True)
         self.refresh_ports()
 
@@ -3465,11 +3464,17 @@ class UV5RStandaloneStudio:
         if not pal:
             return
         style = ttk.Style()
-        style.configure("TNotebook", background=pal["bg"], borderwidth=0)
-        style.configure("TNotebook.Tab", background=pal["entry"], foreground=pal["fg"], padding=[14, 6], font=("Sans", 10, "bold"))
-        style.map("TNotebook.Tab", background=[("selected", pal["tab"])], foreground=[("selected", "#FFFFFF")])
-        style.configure("Treeview", background=pal["panel"], fieldbackground=pal["panel"], foreground=pal["fg"], rowheight=22)
-        style.configure("Treeview.Heading", background=pal["bar"], foreground=pal["accent"], font=("Sans", 9, "bold"))
+        style.configure("TNotebook", background=pal["bg"], borderwidth=0, tabmargins=[2, 4, 2, 0])
+        style.configure("TNotebook.Tab", background=pal["entry"], foreground=pal["fg"], padding=[16, 7], borderwidth=0, font=("Sans", 10, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", pal["tab"]), ("active", pal["bar"])], foreground=[("selected", "#FFFFFF"), ("active", pal["accent"])])
+        style.configure("Treeview", background=pal["panel"], fieldbackground=pal["panel"], foreground=pal["fg"], rowheight=24, borderwidth=0)
+        style.map("Treeview", background=[("selected", pal["tab"])], foreground=[("selected", "#FFFFFF")])
+        style.configure("Treeview.Heading", background=pal["bar"], foreground=pal["accent"], relief="flat", padding=[4, 5], font=("Sans", 9, "bold"))
+        style.map("Treeview.Heading", background=[("active", pal["entry"])])
+        style.configure("TCombobox", fieldbackground=pal["entry"], background=pal["bar"], foreground=pal["fg"], arrowcolor=pal["accent"], bordercolor=pal["bar"], lightcolor=pal["bar"], darkcolor=pal["bar"], padding=4)
+        style.map("TCombobox", fieldbackground=[("readonly", pal["entry"])], foreground=[("readonly", pal["fg"])], selectbackground=[("readonly", pal["entry"])], selectforeground=[("readonly", pal["accent"])])
+        style.configure("Vertical.TScrollbar", background=pal["entry"], troughcolor=pal["bg"], arrowcolor=pal["accent"], borderwidth=0)
+        style.configure("Horizontal.TProgressbar", background=pal["accent"], troughcolor=pal["entry"], borderwidth=0, thickness=6)
 
         self.root.configure(bg=pal["bg"])
         self.vbar.configure(bg=pal["bar"])
@@ -3498,7 +3503,9 @@ class UV5RStandaloneStudio:
                 elif isinstance(widget, tk.Entry):
                     widget.configure(bg=pal["entry"], fg=pal["fg"], insertbackground=pal["fg"])
                 elif isinstance(widget, tk.Text):
-                    widget.configure(bg=pal["log"], fg=pal["fg"], insertbackground=pal["fg"])
+                    widget.configure(bg=pal["log"], fg=pal["fg"], insertbackground=pal["fg"], relief="flat", bd=0, highlightthickness=1, highlightbackground=pal["entry"])
+                elif isinstance(widget, tk.Button):
+                    widget.configure(relief="flat", bd=0, cursor="hand2", activebackground=pal["tab"], activeforeground="#FFFFFF")
             except Exception:
                 pass
             for child in widget.winfo_children():

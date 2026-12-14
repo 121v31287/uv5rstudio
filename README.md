@@ -76,6 +76,9 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 ## What's New in v1.11.0
 * **Multi-Radio Channel & Codeplug Support:** Added support for **Baofeng UV-17 Pro**, **UV-21 Pro**, and **UV-25** (`1000` channels, native CHIRP `.img`/`.csv`, Starter Packs, and Radio Settings) in Tab 3, with automatic firmware-flash lockout when a non-UV-5R Mini model is selected.
 
+## What's New in v1.15.0
+- **Sleek Obsidian & Electric Cyan UI Refresh:** Upgraded the default `Dark Slate` theme with deeper `#0A0C10` obsidian panels, `#00E5FF` electric cyan accents, flat modern buttons, and custom dark-styled dropdowns, scrollbars, and progress bars.
+
 ## What's New in v1.14.0
 - **Channel Reordering, Multi-Select Bulk Edit & Duplicate Finder (Tab 3):** Added `▲`/`▼` row reordering (`Alt+Up`/`Alt+Down`), multi-row `Bulk Edit` for power/mode/scan/duplex/offset, and `Find Dupes` with one-click cleanup.
 
