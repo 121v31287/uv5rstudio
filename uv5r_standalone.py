@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Standalone UV-5R Mini Theme & Flash Studio (NRFB V0.05 / NRFB V0.04 / NRF V0.27)."""
-import glob, hashlib, json, os, queue, struct, subprocess, sys, threading, time
+import base64, glob, hashlib, json, os, queue, struct, subprocess, sys, threading, time
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox, ttk
 
@@ -1449,15 +1449,30 @@ def read_ufw_themes(ufw_bytes: bytes, stock_path: str, fallback_ufw_off):
     return [[rgb565_to_hex(v) for v in struct.unpack_from('<25H', app_dec, rel_tbl + s * 50)] for s in range(6)]
 
 # --- Normal-Mode Codeplug / Channel Backup & Clone Engine (115200 8N1) ---
-CP_KEY = b"CO 7"
+CP_KEYS = [b"BHT ", b"CO 7"]
 CP_SIZE = 0xD000
 
-def cp_crypt(data: bytes) -> bytes:
+def cp_crypt(data: bytes, key: bytes = b"BHT ") -> bytes:
     out = bytearray(len(data))
     for i, b in enumerate(data):
-        k = CP_KEY[i & 3]
+        k = key[i & 3]
         out[i] = b if (k == 0x20 or b in (0x00, 0xFF, k, k ^ 0xFF)) else (b ^ k)
     return bytes(out)
+
+def detect_cp_key(ser) -> bytes:
+    hdr = b"R" + struct.pack(">HB", 0x0000, 0x40)
+    ser.write(hdr)
+    resp = ser.read(4 + 0x40)
+    if len(resp) != 4 + 0x40 or resp[:4] != hdr:
+        raise IOError("Probe read at 0x0000 failed.")
+    raw = resp[4:]
+    for key in CP_KEYS:
+        dec = cp_crypt(raw, key)
+        # Check if channel 1 frequency bytes are valid BCD digits or unprogrammed 0xFF
+        f = dec[:4]
+        if f == bytes([255, 255, 255, 255]) or all(((b >> 4) <= 9 and (b & 0x0F) <= 9) for b in f):
+            return key
+    return b"BHT "
 
 def cp_handshake(ser):
     ser.reset_input_buffer()
@@ -1477,7 +1492,7 @@ def cp_handshake(ser):
         raise IOError("Session rejected ('SEND!').")
     return band, model
 
-def cp_read_range(ser, start: int, end: int, buf: bytearray, log_cb, step: int = 0x40):
+def cp_read_range(ser, start: int, end: int, buf: bytearray, log_cb, key: bytes = b'BHT ', step: int = 0x40):
     for addr in range(start, end, step):
         n = min(step, end - addr)
         hdr = b"R" + struct.pack(">HB", addr, n)
@@ -1485,18 +1500,46 @@ def cp_read_range(ser, start: int, end: int, buf: bytearray, log_cb, step: int =
         resp = ser.read(4 + n)
         if len(resp) != 4 + n or resp[:4] != hdr:
             raise IOError(f"Read error at 0x{addr:04X}")
-        buf[addr:addr + n] = cp_crypt(resp[4:])
+        buf[addr:addr + n] = cp_crypt(resp[4:], key)
         if addr % 0x800 == 0:
             log_cb(f"  Read 0x{addr:04X} / 0x{end:04X}...")
 
-def cp_write_range(ser, start: int, end: int, buf: bytes, log_cb, step: int = 0x40):
+def cp_write_range(ser, start: int, end: int, buf: bytes, log_cb, key: bytes = b'BHT ', step: int = 0x40):
     for addr in range(start, end, step):
         n = min(step, end - addr)
-        ser.write(b"W" + struct.pack(">HB", addr, n) + cp_crypt(buf[addr:addr + n]))
+        ser.write(b"W" + struct.pack(">HB", addr, n) + cp_crypt(buf[addr:addr + n], key))
         if ser.read(1) != b"\x06":
             raise IOError(f"Write NAK at 0x{addr:04X}")
         if addr % 0x800 == 0:
             log_cb(f"  Wrote 0x{addr:04X} / 0x{end:04X}...")
+
+CHIRP_MAGIC = b"\x00\xffchirp\xeeimg\x00\x01"
+CHIRP_MEM_TOTAL = 0x8240
+
+def pack_chirp_img(sparse_buf: bytes) -> bytes:
+    packed = sparse_buf[0x0000:0x8040] + sparse_buf[0x9000:0x9040] + sparse_buf[0xA000:0xA1C0]
+    assert len(packed) == CHIRP_MEM_TOTAL
+    meta = {
+        "rclass": "UV5RMini",
+        "vendor": "Baofeng",
+        "model": "UV-5R Mini",
+        "variant": "",
+        "chirp_version": "daily",
+    }
+    return packed + CHIRP_MAGIC + base64.b64encode(json.dumps(meta).encode("utf-8"))
+
+def unpack_to_sparse(raw: bytes) -> bytearray:
+    sparse = bytearray(b"\xFF" * CP_SIZE)
+    if len(raw) >= CHIRP_MEM_TOTAL and (CHIRP_MAGIC in raw or len(raw) < 0xA1C0):
+        packed = raw[:CHIRP_MEM_TOTAL]
+        sparse[0x0000:0x8040] = packed[0x0000:0x8040]
+        sparse[0x9000:0x9040] = packed[0x8040:0x8080]
+        sparse[0xA000:0xA1C0] = packed[0x8080:0x8240]
+    elif len(raw) >= 0xA1C0:
+        sparse[:min(len(raw), CP_SIZE)] = raw[:min(len(raw), CP_SIZE)]
+    else:
+        raise ValueError(f"Unrecognized codeplug size ({len(raw)} bytes).")
+    return sparse
 
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
@@ -2033,7 +2076,7 @@ class UV5RStandaloneStudio:
         row2 = tk.Frame(info, bg="#1A1A1A")
         row2.pack(fill=tk.X, padx=8, pady=6)
         tk.Label(row2, text="Codeplug File:", fg="#CCC", bg="#1A1A1A").pack(side=tk.LEFT)
-        self.cp_file_var = tk.StringVar(value=os.path.join(STUDIO_DIR, "uv5r_channels_backup.bin"))
+        self.cp_file_var = tk.StringVar(value=os.path.join(STUDIO_DIR, "uv5r_channels_backup.img"))
         tk.Entry(row2, textvariable=self.cp_file_var, bg="#262626", fg="#FFF", width=66).pack(side=tk.LEFT, padx=8)
         tk.Button(row2, text="Browse", command=self.pick_cp_file, bg="#333", fg="#FFF").pack(side=tk.LEFT)
 
@@ -2048,7 +2091,7 @@ class UV5RStandaloneStudio:
         self.cp_log.pack(fill=tk.BOTH, expand=True, padx=10, pady=(4, 10))
 
     def pick_cp_file(self):
-        p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="uv5r_channels_backup.bin", filetypes=[("Codeplug Binary", "*.bin *.img")])
+        p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="uv5r_channels_backup.img", filetypes=[("Codeplug Binary", "*.bin *.img")])
         if p:
             self.cp_file_var.set(p)
 
@@ -2063,7 +2106,7 @@ class UV5RStandaloneStudio:
         if not (port.startswith("/dev/") or port.upper().startswith("COM")):
             messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh Ports.")
             return
-        out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="uv5r_channels_backup.bin", filetypes=[("Codeplug Binary", "*.bin *.img")])
+        out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="uv5r_channels_backup.img", filetypes=[("Codeplug Binary", "*.bin *.img")])
         if not out_p:
             return
         self.cp_file_var.set(out_p)
@@ -2079,15 +2122,26 @@ class UV5RStandaloneStudio:
                 with serial.Serial(port, 115200, timeout=1.5) as ser:
                     self.root.after(0, self._cp_append, f"Connecting to {port} at 115200 baud...")
                     _, model = cp_handshake(ser)
-                    self.root.after(0, self._cp_append, f"Connected! Model tag: {model[6:10]!r}")
-                    cp_read_range(ser, 0x0000, 0x8040, buf, lambda m: self.root.after(0, self._cp_append, m))
-                    cp_read_range(ser, 0x9000, 0x9040, buf, lambda m: self.root.after(0, self._cp_append, m))
-                    cp_read_range(ser, 0xA000, 0xA1C0, buf, lambda m: self.root.after(0, self._cp_append, m))
+                    cp_key = detect_cp_key(ser)
+                    self.root.after(0, self._cp_append, f"Connected! Model: {model[6:10]!r} | Cipher Key: {cp_key!r}")
+                    cp_read_range(ser, 0x0000, 0x8040, buf, lambda m: self.root.after(0, self._cp_append, m), cp_key)
+                    cp_read_range(ser, 0x9000, 0x9040, buf, lambda m: self.root.after(0, self._cp_append, m), cp_key)
+                    cp_read_range(ser, 0xA000, 0xA1C0, buf, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     if self.cp_zones_var.get():
-                        cp_read_range(ser, 0xC000, 0xD000, buf, lambda m: self.root.after(0, self._cp_append, m))
+                        cp_read_range(ser, 0xC000, 0xD000, buf, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     ser.write(b"E")
-                open(out_p, "wb").write(buf)
-                self.root.after(0, self._cp_append, f"\n[SUCCESS] Saved {len(buf)} bytes to {os.path.basename(out_p)}")
+                if out_p.lower().endswith(".img"):
+                    img_bytes = pack_chirp_img(buf)
+                    open(out_p, "wb").write(img_bytes)
+                    msg = f"\n[SUCCESS] Saved CHIRP-compatible .img ({len(img_bytes)} bytes) to {os.path.basename(out_p)}"
+                    if self.cp_zones_var.get():
+                        z_path = os.path.splitext(out_p)[0] + ".zones.bin"
+                        open(z_path, "wb").write(buf[0xC000:0xD000])
+                        msg += f"\n[SUCCESS] Saved MM9PDY Zones sidecar to {os.path.basename(z_path)}"
+                    self.root.after(0, self._cp_append, msg)
+                else:
+                    open(out_p, "wb").write(buf)
+                    self.root.after(0, self._cp_append, f"\n[SUCCESS] Saved raw {len(buf)} bytes to {os.path.basename(out_p)}")
                 self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL BACKUP COMPLETE!", bg="#2E7D32", fg="#FFF"))
                 self.root.after(0, lambda: messagebox.showinfo("Backup Complete", f"Channels saved to {os.path.basename(out_p)}"))
             except Exception as e:
@@ -2110,9 +2164,17 @@ class UV5RStandaloneStudio:
         if not in_p:
             return
         self.cp_file_var.set(in_p)
-        raw = open(in_p, "rb").read()
-        if len(raw) < 0xA1C0:
-            messagebox.showerror("Invalid Codeplug", f"File too small ({len(raw)} bytes).")
+        try:
+            sparse = unpack_to_sparse(open(in_p, "rb").read())
+            z_sidecar = os.path.splitext(in_p)[0] + ".zones.bin"
+            has_zones = False
+            if os.path.exists(z_sidecar) and os.path.getsize(z_sidecar) == 0x1000:
+                sparse[0xC000:0xD000] = open(z_sidecar, "rb").read()
+                has_zones = True
+            elif len(open(in_p, "rb").read()) >= 0xD000:
+                has_zones = True
+        except Exception as e:
+            messagebox.showerror("Invalid Codeplug", str(e))
             return
         if not messagebox.askyesno("Confirm Channel Clone", f"Upload channels & settings from {os.path.basename(in_p)} to {port}?\n\nEnsure radio is ON in normal mode. Calibration (0xF000+) is untouched."):
             return
@@ -2127,11 +2189,13 @@ class UV5RStandaloneStudio:
                 with serial.Serial(port, 115200, timeout=2.0) as ser:
                     self.root.after(0, self._cp_append, f"Connecting to {port} at 115200 baud...")
                     cp_handshake(ser)
-                    cp_write_range(ser, 0x0000, 0x8040, raw, lambda m: self.root.after(0, self._cp_append, m))
-                    cp_write_range(ser, 0x9000, 0x9040, raw, lambda m: self.root.after(0, self._cp_append, m))
-                    cp_write_range(ser, 0xA000, 0xA1C0, raw, lambda m: self.root.after(0, self._cp_append, m))
-                    if self.cp_zones_var.get() and len(raw) >= 0xD000:
-                        cp_write_range(ser, 0xC000, 0xD000, raw, lambda m: self.root.after(0, self._cp_append, m))
+                    cp_key = detect_cp_key(ser)
+                    self.root.after(0, self._cp_append, f"Detected Cipher Key: {cp_key!r}")
+                    cp_write_range(ser, 0x0000, 0x8040, sparse, lambda m: self.root.after(0, self._cp_append, m), cp_key)
+                    cp_write_range(ser, 0x9000, 0x9040, sparse, lambda m: self.root.after(0, self._cp_append, m), cp_key)
+                    cp_write_range(ser, 0xA000, 0xA1C0, sparse, lambda m: self.root.after(0, self._cp_append, m), cp_key)
+                    if self.cp_zones_var.get() and has_zones:
+                        cp_write_range(ser, 0xC000, 0xD000, sparse, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     ser.write(b"E")
                 self.root.after(0, self.root.bell)
                 self.root.after(0, self._cp_append, "\n[SUCCESS] CHANNELS & SETTINGS UPLOADED!")
