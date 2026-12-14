@@ -76,6 +76,9 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 ## What's New in v1.11.0
 * **Multi-Radio Channel & Codeplug Support:** Added support for **Baofeng UV-17 Pro**, **UV-21 Pro**, and **UV-25** (`1000` channels, native CHIRP `.img`/`.csv`, Starter Packs, and Radio Settings) in Tab 3, with automatic firmware-flash lockout when a non-UV-5R Mini model is selected.
 
+## What's New in v1.13.0
+- **Inline Spreadsheet Cell Editing (Tab 3):** Double-click any channel cell (`Name`, `RX Freq`, `Dup`, `Offset`, `Power`, `Mode`, `Scan`) to edit text in place or pick from auto-opening dropdowns, while keeping the full popup dialog available for tones and multi-field edits.
+
 ## What's New in v1.12.1
 - **Channel Editor Dialog & CHIRP CSV Import Fix (Tab 3):** Fixed a Linux/X11 window-mapping timing bug where double-clicking a frequency row could open an unpopulated channel editor dialog, added `Enter` / `Escape` keyboard shortcuts, and removed a duplicate `import_chirp_csv` override so imported CHIRP `.csv` channels load directly into the live channel table.
 

@@ -2582,13 +2582,7 @@ class UV5RStandaloneStudio:
         self.ch_tree.configure(yscrollcommand=sb.set)
         self.ch_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
-        def _on_tree_double_click(event):
-            row_id = self.ch_tree.identify_row(event.y)
-            if row_id:
-                self.ch_tree.selection_set(row_id)
-                self.edit_selected_channel()
-
-        self.ch_tree.bind("<Double-1>", _on_tree_double_click)
+        self.ch_tree.bind("<Double-1>", self._on_tree_double_click)
 
         self.cp_log = tk.Text(self.tab_cp, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 8), height=5, wrap=tk.WORD)
         self.cp_log.pack(fill=tk.X, padx=10, pady=(4, 8))
@@ -2837,6 +2831,128 @@ class UV5RStandaloneStudio:
         btns.grid(row=6, column=0, columnspan=2, pady=12)
         tk.Button(btns, text="Apply DTMF", command=save_dtmf, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=14, pady=4).pack(side=tk.LEFT, padx=8)
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=14, pady=4).pack(side=tk.LEFT, padx=8)
+
+    def _on_tree_double_click(self, event):
+        if self.ch_tree.identify_region(event.x, event.y) != "cell":
+            return
+        row_id = self.ch_tree.identify_row(event.y)
+        col_id = self.ch_tree.identify_column(event.x)
+        if not row_id or not col_id:
+            return
+        self.ch_tree.selection_set(row_id)
+        col_idx = int(col_id.lstrip("#")) - 1
+        cols = ("ch", "name", "freq", "dup", "off", "tmode", "tone", "pwr", "mode", "scan")
+        if col_idx < 0 or col_idx >= len(cols):
+            return
+        col_key = cols[col_idx]
+
+        # Open full dialog for Ch #, Tone Mode, or Tone/DCS columns
+        if col_key in ("ch", "tmode", "tone"):
+            self.edit_selected_channel()
+            return
+
+        bbox = self.ch_tree.bbox(row_id, col_id)
+        if not bbox:
+            return
+        x, y, w, h = bbox
+
+        loc = int(row_id)
+        off = (loc - 1) * 32
+        row = decode_channel_record(loc, self.cp_sparse[off:off + 32])
+
+        # Destroy any existing inline editor
+        old_ed = getattr(self, "_inline_editor", None)
+        if old_ed is not None:
+            try:
+                old_ed.destroy()
+            except Exception:
+                pass
+
+        combo_choices = {
+            "dup": ["", "+", "-", "split", "off"],
+            "pwr": ["High", "Mid", "Low"],
+            "mode": ["FM", "NFM"],
+            "scan": ["Yes", "Skip"],
+        }
+
+        cur_val_map = {
+            "name": row["Name"],
+            "freq": row["Frequency"] or "462.56250",
+            "dup": row["Duplex"],
+            "off": row["Offset"],
+            "pwr": row["Power"],
+            "mode": row["Mode"],
+            "scan": "Skip" if row["Skip"] == "S" else "Yes",
+        }
+        var = tk.StringVar(value=cur_val_map[col_key])
+
+        if col_key in combo_choices:
+            editor = ttk.Combobox(self.ch_tree, textvariable=var, values=combo_choices[col_key], state="readonly")
+        else:
+            editor = tk.Entry(self.ch_tree, textvariable=var, bg="#1E3A5F", fg="#FFFFFF", insertbackground="#FFFFFF", relief="flat", bd=1)
+
+        self._inline_editor = editor
+        editor.place(x=x, y=y, width=w, height=h)
+        editor.focus_set()
+        if isinstance(editor, tk.Entry):
+            editor.select_range(0, tk.END)
+
+        committed = {"done": False}
+
+        def commit(_event=None):
+            if committed["done"]:
+                return
+            committed["done"] = True
+            new_val = var.get().strip()
+            try:
+                if col_key == "name":
+                    row["Name"] = new_val[:12]
+                elif col_key == "freq":
+                    if new_val:
+                        float(new_val)
+                    row["Frequency"] = new_val
+                elif col_key == "dup":
+                    row["Duplex"] = new_val
+                elif col_key == "off":
+                    float(new_val or "0")
+                    row["Offset"] = new_val or "0"
+                elif col_key == "pwr":
+                    row["Power"] = new_val or "High"
+                elif col_key == "mode":
+                    row["Mode"] = new_val or "FM"
+                elif col_key == "scan":
+                    row["Skip"] = "S" if new_val == "Skip" else ""
+
+                if row["Frequency"]:
+                    self.cp_sparse[off:off + 32] = encode_chirp_csv_row(row)
+                else:
+                    self.cp_sparse[off:off + 32] = b"\xFF" * 32
+                editor.destroy()
+                self._inline_editor = None
+                self._refresh_channel_table()
+                if self.ch_tree.exists(str(loc)):
+                    self.ch_tree.selection_set(str(loc))
+                self._cp_append(f"Inline updated Ch {loc:03d} ({col_key} -> '{new_val}')")
+            except Exception as e:
+                editor.destroy()
+                self._inline_editor = None
+                messagebox.showerror("Invalid Value", str(e))
+
+        def cancel(_event=None):
+            if committed["done"]:
+                return
+            committed["done"] = True
+            editor.destroy()
+            self._inline_editor = None
+
+        editor.bind("<Return>", commit)
+        editor.bind("<Escape>", cancel)
+        if isinstance(editor, ttk.Combobox):
+            editor.bind("<<ComboboxSelected>>", commit)
+            self.ch_tree.bind("<Button-1>", lambda _e: cancel(), add="+")
+            editor.after(20, lambda: editor.event_generate("<Down>"))
+        else:
+            editor.bind("<FocusOut>", commit)
 
     def edit_selected_channel(self):
         sel = self.ch_tree.selection()
