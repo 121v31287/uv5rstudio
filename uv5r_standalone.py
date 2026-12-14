@@ -1448,6 +1448,56 @@ def read_ufw_themes(ufw_bytes: bytes, stock_path: str, fallback_ufw_off):
     rel_tbl = find_theme_table_rel_offset(app_dec, stock_path, fallback_ufw_off)
     return [[rgb565_to_hex(v) for v in struct.unpack_from('<25H', app_dec, rel_tbl + s * 50)] for s in range(6)]
 
+# --- Normal-Mode Codeplug / Channel Backup & Clone Engine (115200 8N1) ---
+CP_KEY = b"CO 7"
+CP_SIZE = 0xD000
+
+def cp_crypt(data: bytes) -> bytes:
+    out = bytearray(len(data))
+    for i, b in enumerate(data):
+        k = CP_KEY[i & 3]
+        out[i] = b if (k == 0x20 or b in (0x00, 0xFF, k, k ^ 0xFF)) else (b ^ k)
+    return bytes(out)
+
+def cp_handshake(ser):
+    ser.reset_input_buffer()
+    ser.write(b"PROGRAMCOLORPROU")
+    if ser.read(1) != b"\x06":
+        raise IOError("Handshake failed. Ensure radio is powered ON in normal mode.")
+    ser.write(b"F")
+    band = ser.read(16)
+    if len(band) != 16:
+        raise IOError("Failed reading band info ('F').")
+    ser.write(b"M")
+    model = ser.read(15)
+    if len(model) != 15:
+        raise IOError("Failed reading model info ('M').")
+    ser.write(b"SEND!" + b"\x00" * 20)
+    if ser.read(1) != b"\x06":
+        raise IOError("Session rejected ('SEND!').")
+    return band, model
+
+def cp_read_range(ser, start: int, end: int, buf: bytearray, log_cb, step: int = 0x40):
+    for addr in range(start, end, step):
+        n = min(step, end - addr)
+        hdr = b"R" + struct.pack(">HB", addr, n)
+        ser.write(hdr)
+        resp = ser.read(4 + n)
+        if len(resp) != 4 + n or resp[:4] != hdr:
+            raise IOError(f"Read error at 0x{addr:04X}")
+        buf[addr:addr + n] = cp_crypt(resp[4:])
+        if addr % 0x800 == 0:
+            log_cb(f"  Read 0x{addr:04X} / 0x{end:04X}...")
+
+def cp_write_range(ser, start: int, end: int, buf: bytes, log_cb, step: int = 0x40):
+    for addr in range(start, end, step):
+        n = min(step, end - addr)
+        ser.write(b"W" + struct.pack(">HB", addr, n) + cp_crypt(buf[addr:addr + n]))
+        if ser.read(1) != b"\x06":
+            raise IOError(f"Write NAK at 0x{addr:04X}")
+        if addr % 0x800 == 0:
+            log_cb(f"  Wrote 0x{addr:04X} / 0x{end:04X}...")
+
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -1486,11 +1536,14 @@ class UV5RStandaloneStudio:
         self.nb.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
         self.tab_theme = tk.Frame(self.nb, bg="#121212")
         self.tab_flash = tk.Frame(self.nb, bg="#121212")
+        self.tab_cp = tk.Frame(self.nb, bg="#121212")
         self.nb.add(self.tab_theme, text="  1. Theme Editor  ")
         self.nb.add(self.tab_flash, text="  2. Test & Flash Radio  ")
+        self.nb.add(self.tab_cp, text="  3. Channel & Codeplug Clone  ")
 
         self._build_theme_tab()
         self._build_flash_tab()
+        self._build_codeplug_tab()
         self._on_variant_change(initial=True)
         self.refresh_ports()
 
@@ -1718,9 +1771,19 @@ class UV5RStandaloneStudio:
         self.log.see(tk.END)
 
     def refresh_ports(self):
-        ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
-        self.port_combo["values"] = ports if ports else ["No /dev/ttyUSB* found"]
-        self.port_var.set(ports[0] if ports else "No /dev/ttyUSB* found")
+        ports = []
+        try:
+            from serial.tools import list_ports
+            ports = [p.device for p in list_ports.comports()]
+        except Exception:
+            pass
+        if not ports:
+            ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
+        vals = ports if ports else ["No serial port found"]
+        self.port_combo["values"] = vals
+        if hasattr(self, "cp_port_combo"):
+            self.cp_port_combo["values"] = vals
+        self.port_var.set(vals[0])
 
     def pick_stock(self):
         p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("UFW", "*.ufw")])
@@ -1881,7 +1944,7 @@ class UV5RStandaloneStudio:
         stock, fw = self._validate_files()
         if not stock or self.verified_fw != fw: return
         port = self.port_var.get()
-        if not port.startswith("/dev/"):
+        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
             messagebox.showerror("No Serial Port", "Put radio in UPDATE mode and click Refresh Ports.")
             return
         fw_kind, _ = inspect_ufw_kind(open(fw, "rb").read())
@@ -1948,6 +2011,140 @@ class UV5RStandaloneStudio:
             self.is_running = False
             self.root.after(0, self.pbar.stop)
             self.root.after(0, lambda: self.test_btn.configure(state=tk.NORMAL))
+
+    def _build_codeplug_tab(self):
+        pad = {"padx": 10, "pady": 6}
+        self.cp_banner = tk.Label(self.tab_cp, text="NORMAL MODE (115200 BAUD) — Power radio ON normally (NOT in UPDATE... mode)", bg="#1A237E", fg="#E8EAF6", font=("Sans", 10, "bold"), pady=8)
+        self.cp_banner.pack(fill=tk.X, padx=10, pady=(10, 4))
+
+        info = tk.LabelFrame(self.tab_cp, text=" Channel & Settings Backup / Clone (Protects Calibration 0xF000+) ", fg="#80DEEA", bg="#1A1A1A", font=("Sans", 10, "bold"))
+        info.pack(fill=tk.X, **pad)
+
+        row1 = tk.Frame(info, bg="#1A1A1A")
+        row1.pack(fill=tk.X, padx=8, pady=6)
+        tk.Label(row1, text="Serial Port:", fg="#CCC", bg="#1A1A1A").pack(side=tk.LEFT)
+        self.cp_port_combo = ttk.Combobox(row1, textvariable=self.port_var, width=26, state="readonly")
+        self.cp_port_combo.pack(side=tk.LEFT, padx=8)
+        tk.Button(row1, text="Refresh Ports", command=self.refresh_ports, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=4)
+
+        self.cp_zones_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(row1, text="Include MM9PDY Zones (0xC000-0xCFFF)", variable=self.cp_zones_var, bg="#1A1A1A", fg="#CE93D8", selectcolor="#262626").pack(side=tk.RIGHT, padx=8)
+
+        row2 = tk.Frame(info, bg="#1A1A1A")
+        row2.pack(fill=tk.X, padx=8, pady=6)
+        tk.Label(row2, text="Codeplug File:", fg="#CCC", bg="#1A1A1A").pack(side=tk.LEFT)
+        self.cp_file_var = tk.StringVar(value=os.path.join(STUDIO_DIR, "uv5r_channels_backup.bin"))
+        tk.Entry(row2, textvariable=self.cp_file_var, bg="#262626", fg="#FFF", width=66).pack(side=tk.LEFT, padx=8)
+        tk.Button(row2, text="Browse", command=self.pick_cp_file, bg="#333", fg="#FFF").pack(side=tk.LEFT)
+
+        btns = tk.Frame(self.tab_cp, bg="#121212")
+        btns.pack(fill=tk.X, padx=10, pady=6)
+        self.cp_read_btn = tk.Button(btns, text="1. Download / Backup Channels from Radio", command=self.run_cp_backup, bg="#00838F", fg="#FFF", font=("Sans", 10, "bold"), padx=12, pady=6)
+        self.cp_read_btn.pack(side=tk.LEFT, padx=4)
+        self.cp_write_btn = tk.Button(btns, text="2. Upload / Clone Channels to Radio", command=self.run_cp_restore, bg="#2E7D32", fg="#FFF", font=("Sans", 10, "bold"), padx=12, pady=6)
+        self.cp_write_btn.pack(side=tk.RIGHT, padx=4)
+
+        self.cp_log = tk.Text(self.tab_cp, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 9), height=18, wrap=tk.WORD)
+        self.cp_log.pack(fill=tk.BOTH, expand=True, padx=10, pady=(4, 10))
+
+    def pick_cp_file(self):
+        p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="uv5r_channels_backup.bin", filetypes=[("Codeplug Binary", "*.bin *.img")])
+        if p:
+            self.cp_file_var.set(p)
+
+    def _cp_append(self, msg: str):
+        self.cp_log.insert(tk.END, msg + "\n")
+        self.cp_log.see(tk.END)
+
+    def run_cp_backup(self):
+        if self.is_running:
+            return
+        port = self.port_var.get().strip()
+        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh Ports.")
+            return
+        out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="uv5r_channels_backup.bin", filetypes=[("Codeplug Binary", "*.bin *.img")])
+        if not out_p:
+            return
+        self.cp_file_var.set(out_p)
+        self.cp_log.delete("1.0", tk.END)
+        self.cp_banner.configure(text=f"READING CHANNELS FROM {port} (115200 BAUD)...", bg="#006064", fg="#FFF")
+
+        def worker():
+            self.is_running = True
+            self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.DISABLED), self.cp_write_btn.configure(state=tk.DISABLED)))
+            try:
+                import serial
+                buf = bytearray(b"\xFF" * CP_SIZE)
+                with serial.Serial(port, 115200, timeout=1.5) as ser:
+                    self.root.after(0, self._cp_append, f"Connecting to {port} at 115200 baud...")
+                    _, model = cp_handshake(ser)
+                    self.root.after(0, self._cp_append, f"Connected! Model tag: {model[6:10]!r}")
+                    cp_read_range(ser, 0x0000, 0x8040, buf, lambda m: self.root.after(0, self._cp_append, m))
+                    cp_read_range(ser, 0x9000, 0x9040, buf, lambda m: self.root.after(0, self._cp_append, m))
+                    cp_read_range(ser, 0xA000, 0xA1C0, buf, lambda m: self.root.after(0, self._cp_append, m))
+                    if self.cp_zones_var.get():
+                        cp_read_range(ser, 0xC000, 0xD000, buf, lambda m: self.root.after(0, self._cp_append, m))
+                    ser.write(b"E")
+                open(out_p, "wb").write(buf)
+                self.root.after(0, self._cp_append, f"\n[SUCCESS] Saved {len(buf)} bytes to {os.path.basename(out_p)}")
+                self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL BACKUP COMPLETE!", bg="#2E7D32", fg="#FFF"))
+                self.root.after(0, lambda: messagebox.showinfo("Backup Complete", f"Channels saved to {os.path.basename(out_p)}"))
+            except Exception as e:
+                self.root.after(0, self._cp_append, f"\n[ERROR] {e}")
+                self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL READ FAILED — Ensure Radio is ON Normally", bg="#B71C1C", fg="#FFF"))
+            finally:
+                self.is_running = False
+                self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.NORMAL), self.cp_write_btn.configure(state=tk.NORMAL)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def run_cp_restore(self):
+        if self.is_running:
+            return
+        port = self.port_var.get().strip()
+        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh Ports.")
+            return
+        in_p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select Codeplug Backup (.bin / .img)", filetypes=[("Codeplug Binary", "*.bin *.img"), ("All Files", "*.*")])
+        if not in_p:
+            return
+        self.cp_file_var.set(in_p)
+        raw = open(in_p, "rb").read()
+        if len(raw) < 0xA1C0:
+            messagebox.showerror("Invalid Codeplug", f"File too small ({len(raw)} bytes).")
+            return
+        if not messagebox.askyesno("Confirm Channel Clone", f"Upload channels & settings from {os.path.basename(in_p)} to {port}?\n\nEnsure radio is ON in normal mode. Calibration (0xF000+) is untouched."):
+            return
+        self.cp_log.delete("1.0", tk.END)
+        self.cp_banner.configure(text=f"WRITING CHANNELS TO {port} — DO NOT UNPLUG...", bg="#E65100", fg="#FFF")
+
+        def worker():
+            self.is_running = True
+            self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.DISABLED), self.cp_write_btn.configure(state=tk.DISABLED)))
+            try:
+                import serial
+                with serial.Serial(port, 115200, timeout=2.0) as ser:
+                    self.root.after(0, self._cp_append, f"Connecting to {port} at 115200 baud...")
+                    cp_handshake(ser)
+                    cp_write_range(ser, 0x0000, 0x8040, raw, lambda m: self.root.after(0, self._cp_append, m))
+                    cp_write_range(ser, 0x9000, 0x9040, raw, lambda m: self.root.after(0, self._cp_append, m))
+                    cp_write_range(ser, 0xA000, 0xA1C0, raw, lambda m: self.root.after(0, self._cp_append, m))
+                    if self.cp_zones_var.get() and len(raw) >= 0xD000:
+                        cp_write_range(ser, 0xC000, 0xD000, raw, lambda m: self.root.after(0, self._cp_append, m))
+                    ser.write(b"E")
+                self.root.after(0, self.root.bell)
+                self.root.after(0, self._cp_append, "\n[SUCCESS] CHANNELS & SETTINGS UPLOADED!")
+                self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL UPLOAD COMPLETE — Reboot Radio to Apply!", bg="#2E7D32", fg="#FFF"))
+                self.root.after(0, lambda: messagebox.showinfo("Upload Complete", "Channels uploaded! Power cycle the radio to apply."))
+            except Exception as e:
+                self.root.after(0, self._cp_append, f"\n[ERROR] {e}")
+                self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL WRITE FAILED — Check Cable & Normal Mode", bg="#B71C1C", fg="#FFF"))
+            finally:
+                self.is_running = False
+                self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.NORMAL), self.cp_write_btn.configure(state=tk.NORMAL)))
+
+        threading.Thread(target=worker, daemon=True).start()
 
 if __name__ == "__main__":
     if "--flasher-cli" in sys.argv:
