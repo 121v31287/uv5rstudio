@@ -2687,6 +2687,7 @@ class UV5RStandaloneStudio:
         tk.Button(bar2, text="Radio Settings", command=self.open_radio_settings_dialog, bg="#5D4037", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
         tk.Button(bar2, text="Zone Builder", command=self.open_zone_builder_dialog, bg="#6A1B9A", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="DTMF / ANI", command=self.open_dtmf_dialog, bg="#006064", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
+        tk.Button(bar2, text="RX-Lock OOB", command=self.lock_out_of_band_tx, bg="#4A148C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="Edit Selected", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Bulk Edit", command=self.bulk_edit_channels, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Find Dupes", command=self.find_duplicate_channels, bg="#E65100", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
@@ -2821,8 +2822,32 @@ class UV5RStandaloneStudio:
             self._cp_append("[SUCCESS] Updated Radio Settings (0x9000). Click '2. Write to Radio' or 'Save .IMG' to apply.")
             dlg.destroy()
 
+        band_row = (len(specs) + 1) // 2
+        tk.Label(dlg, text="VFO Band Limits (0x9028):", fg="#80DEEA", bg="#1A1A1A", font=("Monospace", 9, "bold")).grid(row=band_row, column=0, sticky="w", padx=(14, 6), pady=6)
+        band_cb = ttk.Combobox(dlg, values=[
+            "Keep Existing Limits",
+            "Unlock VHF 136-174 / UHF 400-520 MHz (Fix 500MHz Bug)",
+            "Ham Only (144-148 / 420-450 MHz)",
+            "Wideband RX (108-520 MHz) + Ham/GMRS TX"
+        ], state="readonly", width=46)
+        band_cb.current(0)
+        band_cb.grid(row=band_row, column=1, columnspan=3, sticky="w", padx=(0, 14), pady=6)
+
+        orig_apply = apply_settings
+        def apply_settings():
+            sel_b = band_cb.current()
+            # Store VHF/UHF lower/upper limits in 10Hz units at 0x9028..0x9037
+            presets = {
+                1: (13600000, 17400000, 40000000, 52000000),
+                2: (14400000, 14800000, 42000000, 45000000),
+                3: (10800000, 17400000, 40000000, 52000000),
+            }
+            if sel_b in presets:
+                struct.pack_into("<4I", self.cp_sparse, base + 0x28, *presets[sel_b])
+            orig_apply()
+
         btns = tk.Frame(dlg, bg="#1A1A1A")
-        btns.grid(row=(len(specs) + 1) // 2 + 1, column=0, columnspan=4, pady=12)
+        btns.grid(row=band_row + 1, column=0, columnspan=4, pady=12)
         tk.Button(btns, text="Apply Settings", command=apply_settings, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=14, pady=4).pack(side=tk.LEFT, padx=8)
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=14, pady=4).pack(side=tk.LEFT, padx=8)
         dlg.update_idletasks()
@@ -3039,6 +3064,11 @@ class UV5RStandaloneStudio:
                     row["Frequency"] = new_val
                 elif col_key == "dup":
                     row["Duplex"] = new_val
+                    if new_val in ("+", "-") and float(row.get("Offset") or 0) == 0.0:
+                        mhz = float(row.get("Frequency") or 146.52)
+                        row["Offset"] = "0.600000" if mhz < 300.0 else "5.000000"
+                    elif new_val in ("", "off"):
+                        row["Offset"] = "0.000000"
                 elif col_key == "off":
                     float(new_val or "0")
                     row["Offset"] = new_val or "0"
@@ -3162,6 +3192,51 @@ class UV5RStandaloneStudio:
         if first_entry:
             first_entry.focus_set()
             first_entry.select_range(0, tk.END)
+
+    def lock_out_of_band_tx(self):
+        # Allowed TX windows (MHz): 2m Ham, MURS, 70cm Ham, FRS/GMRS
+        tx_windows = [
+            (144.000, 148.000),   # 2m Amateur
+            (151.800, 151.960),   # MURS Ch 1-3
+            (154.560, 154.610),   # MURS Ch 4-5
+            (420.000, 450.000),   # 70cm Amateur
+            (462.500, 462.750),   # FRS / GMRS Main & Repeater Outputs
+            (467.500, 467.750),   # FRS / GMRS Repeater Inputs
+        ]
+        max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+        candidates = []
+        for loc in range(1, max_ch + 1):
+            off = (loc - 1) * 32
+            row = decode_channel_record(loc, self.cp_sparse[off:off + 32])
+            if not row["Frequency"] or row["Duplex"] == "off":
+                continue
+            try:
+                mhz = float(row["Frequency"])
+            except ValueError:
+                continue
+            if not any(lo <= mhz <= hi for lo, hi in tx_windows):
+                candidates.append((loc, off, row))
+
+        if not candidates:
+            self._cp_append("[TX BAND GUARD] All channels are valid Ham/GMRS/MURS TX frequencies or already RX-locked (Duplex = off).")
+            return
+
+        preview = ", ".join(f"Ch {loc:03d} ({r['Frequency']})" for loc, _, r in candidates[:8])
+        if len(candidates) > 8:
+            preview += f" ... (+{len(candidates) - 8} more)"
+        if not messagebox.askyesno(
+            "Lock Out-of-Band Transmit?",
+            f"Found {len(candidates)} channel(s) outside Ham/GMRS/MURS TX bands with transmit still enabled:\n\n"
+            f"{preview}\n\nSet Duplex = 'off' (RX-Only) on all {len(candidates)} channel(s)?"
+        ):
+            return
+
+        for loc, off, row in candidates:
+            row["Duplex"] = "off"
+            row["Offset"] = "0.000000"
+            self.cp_sparse[off:off + 32] = encode_chirp_csv_row(row)
+        self._refresh_channel_table()
+        self._cp_append(f"[SUCCESS] Set Duplex='off' (TX Locked) on {len(candidates)} out-of-band channel(s).")
 
     def clear_selected_channel(self):
         sel = self.ch_tree.selection()
