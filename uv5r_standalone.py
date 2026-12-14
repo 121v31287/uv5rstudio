@@ -2771,54 +2771,82 @@ class UV5RStandaloneStudio:
 
     def _build_codeplug_tab(self):
         self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)
+        self.cp_undo_stack = []
         self.cp_has_zones = False
         self.cp_only_active_var = tk.BooleanVar(value=True)
 
         self.cp_banner = tk.Label(self.tab_cp, text="CHANNEL & CODEPLUG EDITOR (115200 BAUD) — Power radio ON normally (NOT in UPDATE... mode)", bg="#1A237E", fg="#E8EAF6", font=("Sans", 10, "bold"), pady=6)
         self.cp_banner.pack(fill=tk.X, padx=10, pady=(8, 4))
 
-        top = tk.Frame(self.tab_cp, bg="#1A1A1A", padx=8, pady=6)
-        top.pack(fill=tk.X, padx=10, pady=2)
-        tk.Label(top, text="Port:", fg="#CCC", bg="#1A1A1A").pack(side=tk.LEFT)
-        self.cp_port_combo = ttk.Combobox(top, textvariable=self.port_var, width=18, state="readonly")
+        top = tk.Frame(self.tab_cp, bg="#12161F", padx=8, pady=5, highlightthickness=1, highlightbackground="#0097A7")
+        top.pack(fill=tk.X, padx=10, pady=(2, 3))
+        tk.Label(top, text="PORT:", fg="#00E5FF", bg="#12161F", font=("Monospace", 8, "bold")).pack(side=tk.LEFT)
+        self.cp_port_combo = ttk.Combobox(top, textvariable=self.port_var, width=15, state="readonly")
         self.cp_port_combo.pack(side=tk.LEFT, padx=4)
-        tk.Button(top, text="Refresh", command=self.refresh_ports, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=2)
-        self.cp_read_btn = tk.Button(top, text="1. Read from Radio", command=self.run_cp_backup, bg="#00838F", fg="#FFF", font=("Sans", 9, "bold"), padx=8)
-        self.cp_read_btn.pack(side=tk.LEFT, padx=(10, 3))
-        self.cp_write_btn = tk.Button(top, text="2. Write to Radio", command=self.run_cp_restore, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=8)
-        self.cp_write_btn.pack(side=tk.LEFT, padx=3)
-        self.cp_cal_btn = tk.Button(top, text="Backup 64KB (+Cal)", command=self.run_full_calibration_backup, bg="#5D4037", fg="#FFF", font=("Sans", 9, "bold"), padx=8)
-        self.cp_cal_btn.pack(side=tk.LEFT, padx=3)
-        self.cp_probe_btn = tk.Button(top, text="Probe Radio", command=self.run_cable_mode_probe, bg="#006064", fg="#FFF", font=("Sans", 9, "bold"), padx=8)
-        self.cp_probe_btn.pack(side=tk.LEFT, padx=3)
+        tk.Button(top, text="Refresh", command=self.refresh_ports).pack(side=tk.LEFT, padx=2)
+        self.cp_read_btn = tk.Button(top, text="1. Read Radio", command=self.run_cp_backup)
+        self.cp_read_btn.pack(side=tk.LEFT, padx=(8, 2))
+        self.cp_write_btn = tk.Button(top, text="2. Write Radio", command=self.run_cp_restore)
+        self.cp_write_btn.pack(side=tk.LEFT, padx=2)
+        self.cp_cal_btn = tk.Button(top, text="64KB Backup", command=self.run_full_calibration_backup)
+        self.cp_cal_btn.pack(side=tk.LEFT, padx=2)
+        self.cp_probe_btn = tk.Button(top, text="Probe", command=self.run_cable_mode_probe)
+        self.cp_probe_btn.pack(side=tk.LEFT, padx=2)
 
         self.cp_zones_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(top, text="Sync Zones (0xC000)", variable=self.cp_zones_var, bg="#1A1A1A", fg="#CE93D8", selectcolor="#262626").pack(side=tk.RIGHT, padx=4)
-        tk.Checkbutton(top, text="Programmed Only", variable=self.cp_only_active_var, command=self._refresh_channel_table, bg="#1A1A1A", fg="#80DEEA", selectcolor="#262626").pack(side=tk.RIGHT, padx=6)
+        tk.Checkbutton(top, text="Sync Zones", variable=self.cp_zones_var, bg="#12161F", fg="#00E5FF", selectcolor="#181E2A").pack(side=tk.RIGHT, padx=4)
+        tk.Checkbutton(top, text="Programmed Only", variable=self.cp_only_active_var, command=self._refresh_channel_table, bg="#12161F", fg="#00E5FF", selectcolor="#181E2A").pack(side=tk.RIGHT, padx=4)
 
-        bar2 = tk.Frame(self.tab_cp, bg="#121212")
-        bar2.pack(fill=tk.X, padx=10, pady=4)
+        bar2 = tk.Frame(self.tab_cp, bg="#12161F", padx=8, pady=5, highlightthickness=1, highlightbackground="#181E2A")
+        bar2.pack(fill=tk.X, padx=10, pady=(0, 3))
         self.cp_file_var = tk.StringVar(value=os.path.join(STUDIO_DIR, "uv5r_channels_backup.img"))
-        tk.Button(bar2, text="Open .IMG", command=self.open_cp_img_file, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=2)
-        tk.Button(bar2, text="Save .IMG", command=self.save_cp_img_file, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=2)
-        self.cp_csv_btn = tk.Button(bar2, text="Import CHIRP .CSV", command=self.import_chirp_csv, bg="#4527A0", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
-        tk.Button(bar2, text="Export .CSV", command=self.export_chirp_csv, bg="#37474F", fg="#FFF").pack(side=tk.LEFT, padx=2)
+
+        def make_hud_menu(parent, label):
+            mb = tk.Menubutton(
+                parent, text=label, bg="#181E2A", fg="#00E5FF",
+                activebackground="#0097A7", activeforeground="#FFFFFF",
+                relief="solid", bd=1, padx=8, pady=3, cursor="hand2",
+                highlightthickness=1, highlightbackground="#00E5FF", font=("Monospace", 8, "bold")
+            )
+            m = tk.Menu(mb, tearoff=0, bg="#12161F", fg="#E6EDF3", activebackground="#0097A7", activeforeground="#FFFFFF", font=("Monospace", 8))
+            mb.configure(menu=m)
+            mb.pack(side=tk.LEFT, padx=3)
+            return m
+
+        m_file = make_hud_menu(bar2, "File ▾")
+        m_file.add_command(label="Open .IMG / .BIN...", command=self.open_cp_img_file)
+        m_file.add_command(label="Save .IMG / .BIN...", command=self.save_cp_img_file)
+        m_file.add_separator()
+        m_file.add_command(label="Import CHIRP .CSV...", command=self.import_chirp_csv)
+        m_file.add_command(label="Export CHIRP .CSV...", command=self.export_chirp_csv)
+        m_file.add_separator()
+        m_file.add_command(label="Cross-Radio Export (.IMG)...", command=self.open_cross_radio_export_dialog)
+
+        m_tools = make_hud_menu(bar2, "Tools ▾")
+        m_tools.add_command(label="Local Repeaters (2m / 70cm)...", command=self.open_repeater_lookup_dialog)
+        m_tools.add_command(label="Compact & Sort (Zone-Sync)...", command=self.open_compact_sort_dialog)
+        m_tools.add_separator()
+        m_tools.add_command(label="RX-Lock Out-of-Band TX", command=self.lock_out_of_band_tx)
+        m_tools.add_command(label="Find & Clean Duplicates", command=self.find_duplicate_channels)
+        m_tools.add_command(label="Band-Plan & Offset Audit", command=self.run_bandplan_audit)
+
+        m_cfg = make_hud_menu(bar2, "Radio Config ▾")
+        m_cfg.add_command(label="Radio Settings (0x9000)...", command=self.open_radio_settings_dialog)
+        m_cfg.add_command(label="MM9PDY Zone Builder (0xC000)...", command=self.open_zone_builder_dialog)
+        m_cfg.add_command(label="DTMF / ANI & PTT-ID (0xA000)...", command=self.open_dtmf_dialog)
+
+        m_packs = make_hud_menu(bar2, "Starter Packs ▾")
+        for pname in STARTER_PACKS.keys():
+            m_packs.add_command(label=f"Append {pname}", command=lambda n=pname: (self.pack_var.set(n), self.load_starter_pack()))
         self.pack_var = tk.StringVar(value="FRS / GMRS (22 Ch)")
-        ttk.Combobox(bar2, textvariable=self.pack_var, values=list(STARTER_PACKS.keys()), state="readonly", width=21).pack(side=tk.LEFT, padx=(8, 2))
-        tk.Button(bar2, text="Append Pack", command=self.load_starter_pack, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
-        tk.Button(bar2, text="Radio Settings", command=self.open_radio_settings_dialog, bg="#5D4037", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
-        tk.Button(bar2, text="Zone Builder", command=self.open_zone_builder_dialog, bg="#6A1B9A", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
-        tk.Button(bar2, text="DTMF / ANI", command=self.open_dtmf_dialog, bg="#006064", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
-        tk.Button(bar2, text="RX-Lock OOB", command=self.lock_out_of_band_tx, bg="#4A148C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
-        tk.Button(bar2, text="Local Repeaters", command=self.open_repeater_lookup_dialog, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
-        tk.Button(bar2, text="Compact & Sort", command=self.open_compact_sort_dialog, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
-        tk.Button(bar2, text="Edit Selected", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
-        tk.Button(bar2, text="Clone Ch", command=self.clone_selected_channels, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
-        tk.Button(bar2, text="Bulk Edit", command=self.bulk_edit_channels, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
-        tk.Button(bar2, text="Find Dupes", command=self.find_duplicate_channels, bg="#E65100", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
-        tk.Button(bar2, text="▼", command=lambda: self.move_selected_channel(1), bg="#37474F", fg="#FFF", width=2).pack(side=tk.RIGHT, padx=1)
-        tk.Button(bar2, text="▲", command=lambda: self.move_selected_channel(-1), bg="#37474F", fg="#FFF", width=2).pack(side=tk.RIGHT, padx=1)
-        tk.Button(bar2, text="Clear", command=self.clear_selected_channel, bg="#B71C1C", fg="#FFF").pack(side=tk.RIGHT, padx=3)
+
+        tk.Button(bar2, text="Undo", command=self.undo_cp_change).pack(side=tk.LEFT, padx=(6, 2))
+        tk.Button(bar2, text="Edit", command=self.edit_selected_channel).pack(side=tk.RIGHT, padx=2)
+        tk.Button(bar2, text="Bulk Edit", command=self.bulk_edit_channels).pack(side=tk.RIGHT, padx=2)
+        tk.Button(bar2, text="Clone", command=self.clone_selected_channels).pack(side=tk.RIGHT, padx=2)
+        tk.Button(bar2, text="▼", command=lambda: self.move_selected_channel(1), width=2).pack(side=tk.RIGHT, padx=1)
+        tk.Button(bar2, text="▲", command=lambda: self.move_selected_channel(-1), width=2).pack(side=tk.RIGHT, padx=1)
+        tk.Button(bar2, text="Clear", command=self.clear_selected_channel, bg="#B71C1C", fg="#FFF").pack(side=tk.RIGHT, padx=2)
 
         filter_bar = tk.Frame(self.tab_cp, bg="#121212")
         filter_bar.pack(fill=tk.X, padx=10, pady=(2, 2))
@@ -2846,12 +2874,118 @@ class UV5RStandaloneStudio:
         self.ch_tree.bind("<Double-1>", self._on_tree_double_click)
         self.ch_tree.bind("<Alt-Up>", lambda _e: self.move_selected_channel(-1))
         self.ch_tree.bind("<Alt-Down>", lambda _e: self.move_selected_channel(1))
+        self.ch_tree.bind("<Control-z>", lambda _e: self.undo_cp_change())
+        self.ch_tree.bind("<Control-d>", lambda _e: self.clone_selected_channels())
+        self.ch_tree.bind("<Delete>", lambda _e: self.clear_selected_channel())
 
         self.cp_log = tk.Text(self.tab_cp, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 8), height=5, wrap=tk.WORD)
         self.cp_log.pack(fill=tk.X, padx=10, pady=(4, 8))
 
         # Start with an empty channel table (user loads .IMG/.CSV or reads radio manually)
         self._refresh_channel_table()
+
+    def _push_cp_undo(self):
+        self.cp_undo_stack.append((bytes(self.cp_sparse), self.cp_has_zones))
+        if len(self.cp_undo_stack) > 25:
+            self.cp_undo_stack.pop(0)
+
+    def undo_cp_change(self):
+        if not self.cp_undo_stack:
+            self._cp_append("[INFO] Nothing to undo.")
+            return
+        prev_buf, prev_zones = self.cp_undo_stack.pop()
+        self.cp_sparse = bytearray(prev_buf)
+        self.cp_has_zones = prev_zones
+        self._refresh_channel_table()
+        self._cp_append(f"[UNDO] Reverted last change ({len(self.cp_undo_stack)} undo step(s) left).")
+
+    def run_bandplan_audit(self):
+        max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+        issues = []
+        for loc in range(1, max_ch + 1):
+            row = decode_channel_record(loc, self.cp_sparse[(loc - 1) * 32:loc * 32])
+            if not row["Frequency"]:
+                continue
+            mhz = float(row["Frequency"])
+            off = float(row["Offset"] or 0)
+            dup = row["Duplex"]
+            if 144.0 <= mhz <= 148.0 and dup in ("+", "-") and abs(off - 0.6) > 0.001:
+                issues.append(f"Ch {loc:03d} ({row['Name']}): 2m repeater offset is {off:.3f} MHz (standard is 0.600)")
+            elif 420.0 <= mhz <= 450.0 and dup in ("+", "-") and abs(off - 5.0) > 0.001:
+                issues.append(f"Ch {loc:03d} ({row['Name']}): 70cm repeater offset is {off:.3f} MHz (standard is 5.000)")
+            elif dup in ("+", "-") and off == 0.0:
+                issues.append(f"Ch {loc:03d} ({row['Name']}): Duplex '{dup}' set with 0.000 MHz offset")
+            elif 467.5625 <= mhz <= 467.7125 and row["Power"] != "Low":
+                issues.append(f"Ch {loc:03d} ({row['Name']}): FRS Ch 8-14 ({mhz:.5f}) should be Low power (0.5W)")
+        if not issues:
+            messagebox.showinfo("Band-Plan Audit Passed", "All programmed channels match standard 2m/70cm offsets and FRS/GMRS power rules!")
+        else:
+            for line in issues[:15]:
+                self._cp_append("[AUDIT] " + line)
+            messagebox.showwarning("Band-Plan Audit", f"Found {len(issues)} potential offset/power mismatch(es) (details logged below):\n\n" + "\n".join(issues[:8]))
+
+    def open_cross_radio_export_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("Cross-Radio Codeplug Exporter")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14)
+        hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ CROSS-RADIO CODEPLUG CONVERTER", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=16, pady=12)
+        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        tk.Label(body, text="Export your current channels into a CHIRP-compatible .IMG for another handheld:", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9)).pack(anchor="w", pady=(0, 8))
+
+        targets = [
+            ("Baofeng UV-5R Mini / Mini-5 (999 Ch)", "UV5RMini", "UV-5R Mini", 999),
+            ("Baofeng UV-17 Pro (1000 Ch)", "UV17Pro", "UV-17Pro", 1000),
+            ("Baofeng UV-21 Pro (1000 Ch)", "UV21ProV2", "UV-21ProV2", 1000),
+            ("Baofeng UV-25 (1000 Ch)", "UV25", "UV-25", 1000),
+            ("Quansheng UV-K5 / K5(8) / K6 (200 Ch)", "UVK5", "UV-K5", 200),
+            ("Tidradio TD-H3 (199 Ch)", "TDH3", "TD-H3", 199),
+            ("Tidradio TD-H8 (199 Ch)", "TDH8", "TD-H8", 199),
+        ]
+        t_var = tk.StringVar(value=targets[4][0])
+        ttk.Combobox(body, textvariable=t_var, values=[t[0] for t in targets], state="readonly", width=42).pack(anchor="w", pady=4)
+
+        def do_export(_e=None):
+            chosen = next(t for t in targets if t[0] == t_var.get())
+            _, rclass, model, max_c = chosen
+            out_p = filedialog.asksaveasfilename(
+                initialdir=STUDIO_DIR, defaultextension=".img",
+                initialfile=f"codeplug_{rclass.lower()}.img",
+                filetypes=[("CHIRP Image", "*.img")], parent=dlg
+            )
+            if not out_p:
+                return
+            conv = bytearray(b"\xFF" * CP_SIZE)
+            limit = min(max_c, 999)
+            conv[0:limit * 32] = self.cp_sparse[0:limit * 32]
+            conv[0x9000:0x9040] = self.cp_sparse[0x9000:0x9040]
+            conv[0xA000:0xA1C0] = self.cp_sparse[0xA000:0xA1C0]
+            open(out_p, "wb").write(pack_chirp_img(conv, rclass, model))
+            self._cp_append(f"[SUCCESS] Exported cross-radio codeplug for {model} -> {os.path.basename(out_p)}")
+            dlg.destroy()
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14)
+        btns.pack(fill=tk.X)
+        tk.Button(btns, text="Export .IMG", command=do_export, bg=pal["entry"], fg=pal["accent"], relief="flat", bd=0, padx=12, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["accent"], font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=(6, 0))
+        tk.Button(btns, text="Cancel", command=dlg.destroy, bg=pal["entry"], fg=pal["fg"], relief="flat", bd=0, padx=12, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=6)
+
+        dlg.bind("<Return>", do_export)
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify()
+        dlg.grab_set()
 
     def _cp_append(self, msg: str):
         self.cp_log.insert(tk.END, msg + "\n")
@@ -2886,6 +3020,7 @@ class UV5RStandaloneStudio:
             self.cp_count_lbl.configure(text=f"Showing {shown} | Programmed: {total_prog}/{max_ch}")
 
     def load_starter_pack(self):
+        self._push_cp_undo()
         pack_name = self.pack_var.get()
         entries = STARTER_PACKS.get(pack_name, [])
         if not entries:
@@ -3655,6 +3790,7 @@ class UV5RStandaloneStudio:
         loc_ent.focus_set()
 
     def lock_out_of_band_tx(self):
+        self._push_cp_undo()
         # Allowed TX windows (MHz): 2m Ham, MURS, 70cm Ham, FRS/GMRS
         tx_windows = [
             (144.000, 148.000),   # 2m Amateur
@@ -3700,6 +3836,7 @@ class UV5RStandaloneStudio:
         self._cp_append(f"[SUCCESS] Set Duplex='off' (TX Locked) on {len(candidates)} out-of-band channel(s).")
 
     def clone_selected_channels(self):
+        self._push_cp_undo()
         sel = self.ch_tree.selection()
         if not sel:
             messagebox.showinfo("Clone Channel", "Select one or more channels to clone into the next open slots.")
@@ -3738,6 +3875,7 @@ class UV5RStandaloneStudio:
         self._cp_append(f"[SUCCESS] Cloned {len(records)} channel(s) into Ch {', '.join(f'{int(x):03d}' for x in new_locs)}.")
 
     def clear_selected_channel(self):
+        self._push_cp_undo()
         sel = self.ch_tree.selection()
         if not sel:
             return
@@ -3750,6 +3888,7 @@ class UV5RStandaloneStudio:
         self._cp_append(f"Cleared {len(sel)} channel(s).")
 
     def move_selected_channel(self, direction: int):
+        self._push_cp_undo()
         sel = self.ch_tree.selection()
         if len(sel) != 1:
             messagebox.showinfo("Move Channel", "Select a single channel row to move Up or Down.")
@@ -4481,6 +4620,18 @@ class UV5RStandaloneStudio:
                     widget.configure(bg=pal["entry"], fg=pal["fg"], insertbackground=pal["accent"], relief="flat", bd=2, highlightthickness=1, highlightbackground=pal["tab"], highlightcolor=pal["accent"], font=("Monospace", 9))
                 elif isinstance(widget, tk.Text):
                     widget.configure(bg=pal["log"], fg=pal["accent"], insertbackground=pal["accent"], relief="flat", bd=4, highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 9))
+                elif isinstance(widget, tk.Menubutton):
+                    widget.configure(
+                        bg=pal["entry"], fg=pal["accent"], relief="flat", bd=0,
+                        padx=8, pady=3, cursor="hand2", highlightthickness=1,
+                        highlightbackground=pal["tab"], activebackground=pal["tab"],
+                        activeforeground="#FFFFFF", font=("Monospace", 8, "bold")
+                    )
+                    try:
+                        m = widget.nametowidget(widget.cget("menu"))
+                        m.configure(bg=pal["panel"], fg=pal["fg"], activebackground=pal["tab"], activeforeground="#FFFFFF", font=("Monospace", 8))
+                    except Exception:
+                        pass
                 elif isinstance(widget, tk.Button):
                     txt = str(widget.cget("text"))
                     # Keep destructive/critical status buttons subtly distinct; unify all standard toolbar buttons to the active HUD skin

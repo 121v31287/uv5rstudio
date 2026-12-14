@@ -22,6 +22,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.24.0
+- **Decluttered Tab 3 HUD Menu Deck, `Ctrl+Z` Undo & Cross-Radio Codeplug Export:** Reorganized Tab 3 into a clean two-tier command deck (`File ▾`, `Tools ▾`, `Radio Config ▾`, `Starter Packs ▾`), added 25-step Undo (`Ctrl+Z`), `Delete`/`Ctrl+D` keyboard shortcuts, a `Band-Plan & Offset Audit` tool, and one-click `Cross-Radio Export (.IMG)` between Baofeng UV-5R Mini, UV-17/21/25, Quansheng UV-K5/K6, and Tidradio TD-H3/H8.
+
 ## What's New in v1.23.0
 - **Tidradio TD-H3 & TD-H8 USB-C Support (Tab 3):** Added native 199-channel USB-C serial codeplug read/write (`38400` baud), CHIRP `.csv`/`.img` editing, Starter Packs, and Local Repeater lookup for Tidradio TD-H3 and TD-H8 handhelds without needing the Odmaster cloud app.
 
