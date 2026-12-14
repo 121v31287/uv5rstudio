@@ -50,14 +50,14 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 2. Click **Choose Image (PNG/JPG/BMP)** to auto-resize and preview your splash screen in `128x128` RGB565.
 3. Click **Upload Logo to Radio** (or **Clear Logo** to restore a blank boot screen) and power cycle the radio.
 
-## Disclaimer & Limitation of Liability
+## What's New in v1.3.0 & v1.4.0
+* **Channel & Codeplug Clone (Tab 3):** Backup and clone 999 channels, settings, and MM9PDY zones at 115200 baud with native CHIRP `.img` compatibility and auto-detected cipher keys (`BHT ` / `CO 7`).
+* **Boot Logo Uploader (Tab 4):** Convert PNG/JPG/BMP images to 128x128 RGB565 with live preview and upload over USB on Open-UV5R-Mini firmware.
 
+
+## Disclaimer & Limitation of Liability
 **USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
 
 * **No Warranty:** This software is provided **"AS IS"**, without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and non-infringement.
 * **No Liability:** In no event shall the authors, contributors, or copyright holders be held liable for any claim, damages, hardware failure, bricked radios, data loss, or regulatory compliance issues arising from the use or misuse of this software or any firmware images generated or flashed with it.
 * **User Responsibility:** You are solely responsible for verifying your exact radio hardware/firmware version (`NRF` vs. `NRFB V0.04` vs. `NRFB V0.05`), maintaining verified backups of your stock firmware, and ensuring all transmissions comply with local amateur/commercial radio regulations.
-
-## What's New in v1.3.0 & v1.4.0
-* **Channel & Codeplug Clone (Tab 3):** Backup and clone 999 channels, settings, and MM9PDY zones at 115200 baud with native CHIRP `.img` compatibility and auto-detected cipher keys (`BHT ` / `CO 7`).
-* **Boot Logo Uploader (Tab 4):** Convert PNG/JPG/BMP images to 128x128 RGB565 with live preview and upload over USB on Open-UV5R-Mini firmware.
