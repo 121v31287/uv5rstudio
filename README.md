@@ -39,6 +39,17 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 * **Automatic Variant Detection:** Verifies stock `.ufw` SHA-256 hashes and auto-selects `NRFB V0.05`, `NRFB V0.04`, or `NRF V0.27`.
 * **Universal Firmware & Patch Loader (`v1.2.0`):** Load and flash *any* compatible `.ufw` (including clean-room `Open-UV5R-Mini` builds) or `.patch.json` mod directly from Tab 2.
 
+### 5. Channel & Codeplug Backup / Clone (Tab 3)
+1. Power the radio **ON** normally (**do not** hold `PTT-A + =` for bootloader mode).
+2. Open **Tab 3 (Channel & Codeplug Clone)** and click **Refresh Ports**.
+3. Click **1. Download / Backup Channels from Radio** to save a CHIRP-compatible `.img` file (plus an optional `.zones.bin` sidecar for MM9PDY zones).
+4. To clone onto another radio (or upload a `.img` edited in CHIRP), connect the target radio in normal power-on mode and click **2. Upload / Clone Channels to Radio** (calibration at `0xF000+` is never touched).
+
+### 6. Boot Logo Uploader (Tab 4 — Open-UV5R-Mini Firmware)
+1. Power the radio **ON** normally and open **Tab 4 (Boot Logo Uploader)**.
+2. Click **Choose Image (PNG/JPG/BMP)** to auto-resize and preview your splash screen in `128x128` RGB565.
+3. Click **Upload Logo to Radio** (or **Clear Logo** to restore a blank boot screen) and power cycle the radio.
+
 ## Disclaimer & Limitation of Liability
 
 **USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
