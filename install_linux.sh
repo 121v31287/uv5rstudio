@@ -10,7 +10,7 @@ Name=UV-5R Mini Theme & Flash Studio
 Comment=Customize themes, backup codeplugs, and safely flash UV-5R Mini radios
 Exec=python3 "$DIR/uv5r_standalone.py"
 Path=$DIR
-Icon=utilities-terminal
+Icon=$DIR/uv5rstudio.png
 Terminal=false
 Categories=Utility;HamRadio;
 DESKTOP

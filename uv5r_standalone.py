@@ -1943,10 +1943,34 @@ APP_SKINS = {
 }
 UI_PREF_PATH = os.path.join(os.path.expanduser("~"), ".uv5rstudio_ui.json")
 
+DTMF_ALPHABET = "0123456789ABCD*#"
+
+def decode_dtmf_bytes(raw: bytes) -> str:
+    chars = []
+    for b in raw:
+        if b == 0xFF or b >= len(DTMF_ALPHABET):
+            break
+        chars.append(DTMF_ALPHABET[b])
+    return "".join(chars)
+
+def encode_dtmf_bytes(text: str, max_len: int) -> bytes:
+    cleaned = [c for c in text.upper() if c in DTMF_ALPHABET][:max_len]
+    out = bytearray([0xFF] * max_len)
+    for i, c in enumerate(cleaned):
+        out[i] = DTMF_ALPHABET.index(c)
+    return bytes(out)
+
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("UV-5R Mini Standalone Theme & Flash Studio")
+        icon_png = os.path.join(BUNDLE_DIR, "uv5rstudio.png")
+        if os.path.exists(icon_png):
+            try:
+                self._app_icon = tk.PhotoImage(file=icon_png)
+                self.root.iconphoto(True, self._app_icon)
+            except Exception:
+                pass
         self.root.geometry("1020x780")
         self.root.configure(bg="#121212")
 
@@ -2542,6 +2566,7 @@ class UV5RStandaloneStudio:
         tk.Button(bar2, text="Append Pack", command=self.load_starter_pack, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="Radio Settings", command=self.open_radio_settings_dialog, bg="#5D4037", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
         tk.Button(bar2, text="Zone Builder", command=self.open_zone_builder_dialog, bg="#6A1B9A", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
+        tk.Button(bar2, text="DTMF / ANI", command=self.open_dtmf_dialog, bg="#006064", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="Edit Selected Channel", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Clear Channel", command=self.clear_selected_channel, bg="#B71C1C", fg="#FFF").pack(side=tk.RIGHT, padx=4)
 
@@ -2739,6 +2764,64 @@ class UV5RStandaloneStudio:
         tk.Button(btns, text="Auto-Group Channels", command=auto_group, bg="#00838F", fg="#FFF", font=("Sans", 9, "bold"), padx=10).pack(side=tk.LEFT, padx=6)
         tk.Button(btns, text="Save Zones", command=apply_zones, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=12).pack(side=tk.LEFT, padx=6)
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=12).pack(side=tk.LEFT, padx=6)
+
+    def open_dtmf_dialog(self):
+        ani_base = 0xA000
+        up_base = 0xA180
+        dn_base = 0xA190
+
+        cur_id = decode_dtmf_bytes(self.cp_sparse[ani_base:ani_base + 5])
+        cur_pttid = self.cp_sparse[ani_base + 6] if self.cp_sparse[ani_base + 6] < 4 else 0
+        cur_spd = self.cp_sparse[ani_base + 7] if self.cp_sparse[ani_base + 7] < 6 else 1
+        cur_up = decode_dtmf_bytes(self.cp_sparse[up_base:up_base + 16])
+        cur_dn = decode_dtmf_bytes(self.cp_sparse[dn_base:dn_base + 16])
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("DTMF / ANI & PTT-ID Editor (0xA000-0xA19F)")
+        dlg.configure(bg="#1A1A1A")
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        tk.Label(dlg, text="Valid DTMF characters: 0-9, A, B, C, D, *, #", fg="#80DEEA", bg="#1A1A1A", font=("Sans", 9, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", padx=14, pady=(10, 6))
+
+        id_var = tk.StringVar(value=cur_id)
+        up_var = tk.StringVar(value=cur_up)
+        dn_var = tk.StringVar(value=cur_dn)
+
+        tk.Label(dlg, text="Own Radio ANI ID (max 5):", fg="#E0E0E0", bg="#1A1A1A").grid(row=1, column=0, sticky="w", padx=14, pady=5)
+        tk.Entry(dlg, textvariable=id_var, bg="#262626", fg="#FFF", width=22).grid(row=1, column=1, padx=14, pady=5)
+
+        tk.Label(dlg, text="PTT-ID Mode:", fg="#E0E0E0", bg="#1A1A1A").grid(row=2, column=0, sticky="w", padx=14, pady=5)
+        ptt_cb = ttk.Combobox(dlg, values=["Off", "BOT (TX Start)", "EOT (TX Release)", "Both (BOT + EOT)"], state="readonly", width=20)
+        ptt_cb.current(cur_pttid)
+        ptt_cb.grid(row=2, column=1, padx=14, pady=5)
+
+        tk.Label(dlg, text="DTMF Tone / Gap Speed:", fg="#E0E0E0", bg="#1A1A1A").grid(row=3, column=0, sticky="w", padx=14, pady=5)
+        spd_cb = ttk.Combobox(dlg, values=["50 ms", "100 ms", "200 ms", "300 ms", "400 ms", "500 ms"], state="readonly", width=20)
+        spd_cb.current(cur_spd)
+        spd_cb.grid(row=3, column=1, padx=14, pady=5)
+
+        tk.Label(dlg, text="Up-Code Sequence (max 16):", fg="#E0E0E0", bg="#1A1A1A").grid(row=4, column=0, sticky="w", padx=14, pady=5)
+        tk.Entry(dlg, textvariable=up_var, bg="#262626", fg="#FFF", width=22).grid(row=4, column=1, padx=14, pady=5)
+
+        tk.Label(dlg, text="Down-Code Sequence (max 16):", fg="#E0E0E0", bg="#1A1A1A").grid(row=5, column=0, sticky="w", padx=14, pady=5)
+        tk.Entry(dlg, textvariable=dn_var, bg="#262626", fg="#FFF", width=22).grid(row=5, column=1, padx=14, pady=5)
+
+        def save_dtmf():
+            self.cp_sparse[ani_base:ani_base + 5] = encode_dtmf_bytes(id_var.get(), 5)
+            self.cp_sparse[ani_base + 6] = ptt_cb.current()
+            self.cp_sparse[ani_base + 7] = spd_cb.current()
+            self.cp_sparse[ani_base + 8] = spd_cb.current()
+            self.cp_sparse[up_base:up_base + 16] = encode_dtmf_bytes(up_var.get(), 16)
+            self.cp_sparse[dn_base:dn_base + 16] = encode_dtmf_bytes(dn_var.get(), 16)
+            self._cp_append("[SUCCESS] Updated DTMF / ANI & PTT-ID settings (0xA000-0xA19F).")
+            dlg.destroy()
+
+        btns = tk.Frame(dlg, bg="#1A1A1A")
+        btns.grid(row=6, column=0, columnspan=2, pady=12)
+        tk.Button(btns, text="Apply DTMF", command=save_dtmf, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=14, pady=4).pack(side=tk.LEFT, padx=8)
+        tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=14, pady=4).pack(side=tk.LEFT, padx=8)
 
     def edit_selected_channel(self):
         sel = self.ch_tree.selection()
