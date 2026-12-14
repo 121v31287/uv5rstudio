@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Standalone UV-5R Mini Theme & Flash Studio (NRFB V0.05 / NRFB V0.04 / NRF V0.27)."""
-import base64, glob, hashlib, json, os, queue, struct, subprocess, sys, threading, time
+import base64, csv, glob, hashlib, json, os, queue, struct, subprocess, sys, threading, time
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox, ttk
 
@@ -1347,14 +1347,15 @@ def _cli_entry():
 
 
 # --- Standalone Unified Theme & Flash Studio GUI ---
-STUDIO_DIR = os.path.dirname(os.path.abspath(__file__))
+STUDIO_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+BUNDLE_DIR = getattr(sys, "_MEIPASS", STUDIO_DIR)
 UFW_APP_OFF = 0x3200
 
 VARIANTS = {
     "nrfb05": {
         "label": "NRFB V0.05 (Mini 5)",
         "stock": os.path.join(STUDIO_DIR, "stock-nrfb-v0.05.ufw"),
-        "patch": os.path.join(STUDIO_DIR, "uv5rmini-fw-1.1.2-nrfb-v0.05-hw1.7.patch.json"),
+        "patch": os.path.join(BUNDLE_DIR, "patches", "uv5rmini-fw-1.1.2-nrfb-v0.05-hw1.7.patch.json"),
         "alt_patch": os.path.join(STUDIO_DIR, "mm9pdy-firmware/releases/baofeng-uv5rmini/uv5rmini-fw-1.1.2-nrfb-v0.05-hw1.7.patch.json"),
         "to_stock": "uv5rmini-fw-to-stock-nrfb-v0.05-hw1.7-1.1.2.patch.json",
         "fallback_off": 0x65DB8,
@@ -1362,7 +1363,7 @@ VARIANTS = {
     "nrfb": {
         "label": "NRFB V0.04 (HW 1.7)",
         "stock": os.path.join(STUDIO_DIR, "stock-nrfb-v0.04.ufw"),
-        "patch": os.path.join(STUDIO_DIR, "uv5rmini-fw-1.1.2-nrfb-v0.04-hw1.7.patch.json"),
+        "patch": os.path.join(BUNDLE_DIR, "patches", "uv5rmini-fw-1.1.2-nrfb-v0.04-hw1.7.patch.json"),
         "alt_patch": os.path.join(STUDIO_DIR, "mm9pdy-firmware/releases/baofeng-uv5rmini/uv5rmini-fw-1.1.2-nrfb-v0.04-hw1.7.patch.json"),
         "to_stock": "uv5rmini-fw-to-stock-nrfb-v0.04-hw1.7-1.1.2.patch.json",
         "fallback_off": None,
@@ -1370,7 +1371,7 @@ VARIANTS = {
     "nrf": {
         "label": "NRF V0.27 (HW 1.7)",
         "stock": os.path.join(STUDIO_DIR, "stock-nrf-v0.27.ufw"),
-        "patch": os.path.join(STUDIO_DIR, "uv5rmini-fw-1.1.2-nrf-v0.27-hw1.7.patch.json"),
+        "patch": os.path.join(BUNDLE_DIR, "patches", "uv5rmini-fw-1.1.2-nrf-v0.27-hw1.7.patch.json"),
         "alt_patch": os.path.join(STUDIO_DIR, "mm9pdy-firmware/releases/baofeng-uv5rmini/uv5rmini-fw-1.1.2-nrf-v0.27-hw1.7.patch.json"),
         "to_stock": "uv5rmini-fw-to-stock-nrf-v0.27-hw1.7-1.1.2.patch.json",
         "fallback_off": None,
@@ -1394,6 +1395,16 @@ DEFAULT_CYAN = [
     0x0000, 0x18E4, 0x8472, 0x0000, 0x8472, 0x18E4, 0x0578,
     0x0000, 0x18E4, 0x0000, 0x0209,
 ]
+
+PRESET_THEMES = {
+    "Stock Cyan": ("#000000", "#181C20", "#00EBFF", "#E7FFFF", "#848C94"),
+    "Royal Purple": ("#000000", "#181020", "#C828FF", "#F0D8FF", "#9878A8"),
+    "Ferrite Core": ("#000000", "#1C1E22", "#B0BEC5", "#ECEFF1", "#78848C"),
+    "Phosphor NVG": ("#000000", "#081C0C", "#00FF44", "#C8FFD4", "#509860"),
+    "Crimson Tactical": ("#000000", "#200C10", "#FF2438", "#FFD8DC", "#985860"),
+    "Cobalt Radar": ("#000000", "#0C1624", "#2890FF", "#D8ECFF", "#6080A0"),
+    "High-Vis Amber": ("#000000", "#201808", "#FFB000", "#FFF0C0", "#988050"),
+}
 
 def hex_to_rgb565(h: str) -> int:
     h = h.lstrip("#")
@@ -1632,6 +1643,81 @@ def pic_write_all(ser, pix: bytes, log_cb):
     if verify != pix:
         raise IOError("Read-back verification mismatch!")
 
+DTCS_CODES = (
+    23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74,
+    114, 115, 116, 122, 125, 131, 132, 134, 143, 145, 152, 155, 156, 162, 165, 172,
+    174, 205, 212, 223, 225, 226, 243, 244, 245, 246, 251, 252, 255, 261, 263, 265,
+    266, 271, 274, 306, 311, 315, 325, 331, 332, 343, 346, 351, 356, 364, 365, 371,
+    411, 412, 413, 423, 431, 432, 445, 446, 452, 454, 455, 462, 464, 465, 466, 503,
+    506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627, 631, 632, 654, 662, 664,
+    703, 712, 723, 731, 732, 734, 743, 754,
+)
+
+def hz_to_lbcd(hz: int) -> bytes:
+    val = int(round(hz / 10.0))
+    s = f"{val:08d}"[-8:]
+    return bytes([
+        (int(s[6]) << 4) | int(s[7]),
+        (int(s[4]) << 4) | int(s[5]),
+        (int(s[2]) << 4) | int(s[3]),
+        (int(s[0]) << 4) | int(s[1]),
+    ])
+
+def encode_chirp_csv_row(row: dict) -> bytes:
+    freq_str = (row.get("Frequency") or "").strip()
+    if not freq_str:
+        return b"\xFF" * 32
+    rx_hz = int(round(float(freq_str) * 1_000_000))
+    duplex = (row.get("Duplex") or "").strip()
+    off_mhz = float((row.get("Offset") or "0").strip() or 0)
+    off_hz = int(round(off_mhz * 1_000_000))
+
+    rxfreq = hz_to_lbcd(rx_hz)
+    if duplex == "off":
+        txfreq = b"\xFF\xFF\xFF\xFF"
+    elif duplex == "split":
+        txfreq = hz_to_lbcd(off_hz)
+    elif duplex == "+":
+        txfreq = hz_to_lbcd(rx_hz + off_hz)
+    elif duplex == "-":
+        txfreq = hz_to_lbcd(rx_hz - off_hz)
+    else:
+        txfreq = rxfreq
+
+    tmode = (row.get("Tone") or "").strip()
+    rtone = float((row.get("rToneFreq") or "88.5").strip() or 88.5)
+    ctone = float((row.get("cToneFreq") or "88.5").strip() or 88.5)
+    dtcs = int((row.get("DtcsCode") or "23").strip() or 23)
+    pol = (row.get("DtcsPolarity") or "NN").strip().upper()
+    tx_val, rx_val = 0, 0
+    if tmode == "Tone":
+        tx_val = int(round(rtone * 10))
+    elif tmode == "TSQL":
+        tx_val = rx_val = int(round(ctone * 10))
+    elif tmode == "DTCS":
+        idx = (DTCS_CODES.index(dtcs) + 1) if dtcs in DTCS_CODES else 1
+        tx_val = idx + (0x69 if len(pol) >= 1 and pol[0] == "R" else 0)
+        rx_val = idx + (0x69 if len(pol) >= 2 and pol[1] == "R" else 0)
+
+    pwr_str = (row.get("Power") or "High").strip().lower()
+    lowpower = 2 if ("low" in pwr_str or "1w" in pwr_str) else (1 if "mid" in pwr_str else 0)
+    mode_str = (row.get("Mode") or "FM").strip().upper()
+    wide = 1 if mode_str == "FM" else 0
+    scan = 0 if (row.get("Skip") or "").strip().upper() == "S" else 1
+
+    b14 = lowpower & 0x03
+    b15 = ((wide & 1) << 1) | ((scan & 1) << 5)
+    name_raw = (row.get("Name") or "").encode("ascii", errors="ignore")[:12].ljust(12, b"\xFF")
+
+    rec = bytearray(b"\x00" * 16 + b"\xFF" * 16)
+    rec[0:4] = rxfreq
+    rec[4:8] = txfreq
+    struct.pack_into("<HH", rec, 8, rx_val, tx_val)
+    rec[14] = b14
+    rec[15] = b15
+    rec[20:32] = name_raw
+    return bytes(rec)
+
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -1714,7 +1800,10 @@ class UV5RStandaloneStudio:
         tk.Button(top, text="Load JSON", command=self.load_slot_json, bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=3)
         tk.Button(top, text="Save JSON", command=self.save_slot_json, bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=3)
         tk.Button(top, text="Load .UFW", command=self.load_ufw, bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=3)
-        tk.Button(top, text="Preset: Royal Purple", command=self.apply_purple_preset, bg="#4A148C", fg="white", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=8)
+        self.preset_var = tk.StringVar(value="Royal Purple")
+        ttk.Combobox(top, textvariable=self.preset_var, values=list(PRESET_THEMES.keys()), state="readonly", width=15).pack(side=tk.LEFT, padx=(8, 2))
+        tk.Button(top, text="Apply", command=self.apply_selected_preset, bg="#4A148C", fg="white", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
+        tk.Button(top, text="Fill All 6", command=self.fill_all_six_presets, bg="#283593", fg="white", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
         tk.Button(top, text="Export & Send to Flasher ->", command=self.export_and_send, bg="#7B1FA2", fg="white", font=("Sans", 10, "bold")).pack(side=tk.RIGHT, padx=4)
 
         quick = tk.LabelFrame(self.tab_theme, text=" Linked Channel-Mode Groups (Updates All Related Indices Together) ", fg="#CE93D8", bg="#181818", padx=10, pady=6, font=("Sans", 9, "bold"))
@@ -1780,13 +1869,32 @@ class UV5RStandaloneStudio:
         self.log = tk.Text(self.tab_flash, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 9), height=16, wrap=tk.WORD)
         self.log.pack(fill=tk.BOTH, expand=True, padx=10, pady=(4, 10))
 
-    def apply_purple_preset(self):
-        self.set_group_color("bg", "#000000")
-        self.set_group_color("box", "#181020")
-        self.set_group_color("accent", "#C828FF")
-        self.set_group_color("freq", "#F0D8FF")
-        self.set_group_color("dim", "#9878A8")
+    def apply_selected_preset(self):
+        name = self.preset_var.get()
+        if name not in PRESET_THEMES:
+            return
+        bg, box, acc, freq, dim = PRESET_THEMES[name]
+        self.set_group_color("bg", bg)
+        self.set_group_color("box", box)
+        self.set_group_color("accent", acc)
+        self.set_group_color("freq", freq)
+        self.set_group_color("dim", dim)
         self._refresh_theme_ui()
+
+    def fill_all_six_presets(self):
+        names = list(PRESET_THEMES.keys())[:6]
+        orig_slot = self.current_slot
+        for idx, name in enumerate(names):
+            self.current_slot = idx
+            bg, box, acc, freq, dim = PRESET_THEMES[name]
+            self.set_group_color("bg", bg)
+            self.set_group_color("box", box)
+            self.set_group_color("accent", acc)
+            self.set_group_color("freq", freq)
+            self.set_group_color("dim", dim)
+        self.current_slot = orig_slot
+        self._refresh_theme_ui()
+        messagebox.showinfo("6-Theme Pack Loaded", "Populated Slots 1-6:\n" + "\n".join(f"Slot {i+1}: {n}" for i, n in enumerate(names)))
 
     def set_group_color(self, key: str, c: str):
         s = self.slots[self.current_slot]
@@ -1958,7 +2066,7 @@ class UV5RStandaloneStudio:
         fname = cfg["to_stock"]
         candidates = [
             os.path.join(STUDIO_DIR, fname),
-            os.path.join(STUDIO_DIR, "to-stock", fname),
+            os.path.join(BUNDLE_DIR, "patches", fname), os.path.join(STUDIO_DIR, "to-stock", fname),
             os.path.join(STUDIO_DIR, "mm9pdy-firmware/releases/baofeng-uv5rmini/to-stock", fname),
         ]
         to_stock_p = next((c for c in candidates if os.path.exists(c)), None)
@@ -2180,6 +2288,8 @@ class UV5RStandaloneStudio:
         btns.pack(fill=tk.X, padx=10, pady=6)
         self.cp_read_btn = tk.Button(btns, text="1. Download / Backup Channels from Radio", command=self.run_cp_backup, bg="#00838F", fg="#FFF", font=("Sans", 10, "bold"), padx=12, pady=6)
         self.cp_read_btn.pack(side=tk.LEFT, padx=4)
+        self.cp_csv_btn = tk.Button(btns, text="Import CHIRP .csv -> .img", command=self.import_chirp_csv, bg="#4527A0", fg="#FFF", font=("Sans", 10, "bold"), padx=10, pady=6)
+        self.cp_csv_btn.pack(side=tk.LEFT, padx=6)
         self.cp_write_btn = tk.Button(btns, text="2. Upload / Clone Channels to Radio", command=self.run_cp_restore, bg="#2E7D32", fg="#FFF", font=("Sans", 10, "bold"), padx=12, pady=6)
         self.cp_write_btn.pack(side=tk.RIGHT, padx=4)
 
@@ -2457,6 +2567,39 @@ class UV5RStandaloneStudio:
                 self.is_running = False
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def import_chirp_csv(self):
+        csv_p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select CHIRP CSV File", filetypes=[("CHIRP CSV", "*.csv"), ("All Files", "*.*")])
+        if not csv_p:
+            return
+        base_img = self.cp_file_var.get().strip()
+        if os.path.exists(base_img):
+            sparse = unpack_to_sparse(open(base_img, "rb").read())
+        else:
+            sparse = bytearray(b"\xFF" * CP_SIZE)
+        count = 0
+        try:
+            with open(csv_p, newline="", encoding="utf-8-sig") as f:
+                for row in csv.DictReader(f):
+                    loc_s = (row.get("Location") or "").strip()
+                    if not loc_s.isdigit():
+                        continue
+                    loc = int(loc_s)
+                    if 1 <= loc <= 999:
+                        rec = encode_chirp_csv_row(row)
+                        off = (loc - 1) * 32
+                        sparse[off:off + 32] = rec
+                        if rec != b"\xFF" * 32:
+                            count += 1
+            out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".img", initialfile="imported_chirp_channels.img", filetypes=[("CHIRP Image", "*.img")])
+            if not out_p:
+                return
+            open(out_p, "wb").write(pack_chirp_img(sparse))
+            self.cp_file_var.set(out_p)
+            self._cp_append(f"[SUCCESS] Imported {count} channels from {os.path.basename(csv_p)} -> {os.path.basename(out_p)}")
+            messagebox.showinfo("CSV Import Complete", f"Converted {count} channels into CHIRP-compatible .img:\n{os.path.basename(out_p)}\n\nClick '2. Upload / Clone Channels to Radio' to flash it.")
+        except Exception as e:
+            messagebox.showerror("CSV Import Error", str(e))
 
 if __name__ == "__main__":
     if "--flasher-cli" in sys.argv:

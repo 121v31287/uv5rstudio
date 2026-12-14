@@ -28,7 +28,7 @@ jobs:
 
       - name: Build UV5R_Studio.exe
         run: |
-          pyinstaller --onefile --windowed --name UV5R_Studio uv5r_standalone.py
+          pyinstaller --onefile --windowed --add-data "patches;patches" --name UV5R_Studio uv5r_standalone.py
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4

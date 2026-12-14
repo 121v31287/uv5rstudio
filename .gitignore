@@ -1,0 +1,10 @@
+*.ufw
+*.img
+*.bin
+*.patch.json
+!patches/*.patch.json
+*.json
+__pycache__/
+build/
+dist/
+*.spec
