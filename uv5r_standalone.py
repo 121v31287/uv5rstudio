@@ -1434,6 +1434,15 @@ def find_theme_table_rel_offset(app_dec: bytearray, stock_path: str, fallback_uf
         return fallback_ufw_off - UFW_APP_OFF
     raise ValueError("Could not locate 6-theme RGB565 table in stock image.")
 
+def inspect_ufw_kind(ufw_bytes: bytes):
+    try:
+        dec, _, _, _, _ = decrypt_app_area(ufw_bytes)
+        if b"OPENUV5R-UPDATE-MODE/" in dec:
+            return "opensource", "Open-UV5R-Mini (Clean-Room Open-Source Firmware)"
+        return "stock_mod", "Stock-Based / MM9PDY Mod Firmware (Supports 6-Slot RGB565 Themes)"
+    except Exception:
+        return "unknown", "Unverified .UFW Container"
+
 def read_ufw_themes(ufw_bytes: bytes, stock_path: str, fallback_ufw_off):
     app_dec, _, _, _, _ = decrypt_app_area(ufw_bytes)
     rel_tbl = find_theme_table_rel_offset(app_dec, stock_path, fallback_ufw_off)
@@ -1571,8 +1580,10 @@ class UV5RStandaloneStudio:
         btns.pack(fill=tk.X, padx=10, pady=5)
         self.test_btn = tk.Button(btns, text="Step 1: Run Dry-Run Test (--port emu)", command=self.run_test_flash, bg="#00838F", fg="#FFF", font=("Sans", 10, "bold"), padx=12, pady=6)
         self.test_btn.pack(side=tk.LEFT, padx=4)
-        self.restore_btn = tk.Button(btns, text="Back to Stock (Factory Restore)", command=self.prepare_back_to_stock, bg="#EF6C00", fg="#FFF", font=("Sans", 10, "bold"), padx=10, pady=6)
-        self.restore_btn.pack(side=tk.LEFT, padx=6)
+        self.restore_btn = tk.Button(btns, text="Back to Stock", command=self.prepare_back_to_stock, bg="#EF6C00", fg="#FFF", font=("Sans", 10, "bold"), padx=10, pady=6)
+        self.restore_btn.pack(side=tk.LEFT, padx=4)
+        self.any_fw_btn = tk.Button(btns, text="Load Any .UFW / .patch.json", command=self.load_any_firmware_or_patch, bg="#4527A0", fg="#FFF", font=("Sans", 10, "bold"), padx=10, pady=6)
+        self.any_fw_btn.pack(side=tk.LEFT, padx=4)
         self.flash_btn = tk.Button(btns, text="Step 2: Flash Radio Now (Locked - Run Test First)", command=self.run_real_flash, bg="#424242", fg="#999", state=tk.DISABLED, font=("Sans", 10, "bold"), padx=12, pady=6)
         self.flash_btn.pack(side=tk.RIGHT, padx=4)
 
@@ -1781,8 +1792,60 @@ class UV5RStandaloneStudio:
         if p: self.patch_var.set(p); self._lock_real_flash()
 
     def pick_fw(self):
-        p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("UFW", "*.ufw")])
-        if p: self.fw_var.set(p); self._lock_real_flash()
+        p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("UFW Firmware", "*.ufw")])
+        if not p:
+            return
+        self.fw_var.set(p)
+        self._lock_real_flash()
+        try:
+            fw_kind, desc = inspect_ufw_kind(open(p, "rb").read())
+            self.banner.configure(text=f"LOADED: {desc}", bg="#283593" if fw_kind == "opensource" else "#006064", fg="#FFF")
+        except Exception:
+            pass
+
+    def load_any_firmware_or_patch(self):
+        if self.is_running:
+            return
+        p = filedialog.askopenfilename(
+            initialdir=STUDIO_DIR,
+            title="Select Any .UFW Firmware or .patch.json File",
+            filetypes=[("Firmware or Patch", "*.ufw *.patch.json *.json"), ("All Files", "*.*")]
+        )
+        if not p:
+            return
+        if p.lower().endswith(".json"):
+            try:
+                patch_obj = json.load(open(p, encoding="utf-8"))
+                base_name = patch_obj.get("base", "")
+                base_map = {"nrfb-v0.05": "nrfb05", "nrfb-v0.04": "nrfb", "nrf-v0.27": "nrf"}
+                target_var = base_map.get(base_name)
+                if not target_var:
+                    messagebox.showerror("Unsupported Patch Base", f"Unknown patch base '{base_name}'. Expected nrf-v0.27, nrfb-v0.04, or nrfb-v0.05.")
+                    return
+                if target_var != self.current_variant:
+                    self.var_combo.current(self.variant_keys.index(target_var))
+                    self._on_variant_change()
+                stock_p = self.stock_var.get().strip()
+                if not os.path.exists(stock_p):
+                    messagebox.showerror("Missing Stock Base", f"Select your {VARIANTS[target_var]['label']} stock .ufw file first.")
+                    return
+                built = apply_patch(patch_obj, open(stock_p, "rb").read())
+                ver = patch_obj.get("version", "custom")
+                out_p = os.path.join(STUDIO_DIR, f"patched-{ver}-{target_var}.ufw")
+                open(out_p, "wb").write(built)
+                self.fw_var.set(out_p)
+                self.patch_var.set(p)
+                self._lock_real_flash()
+                self.append_log(f"=== APPLIED PATCH ===\nPatch: {os.path.basename(p)} (base: {base_name})\nOutput: {os.path.basename(out_p)}\nRunning dry-run verification...\n\n")
+                self.run_test_flash()
+            except Exception as e:
+                messagebox.showerror("Patch Failed", str(e))
+        else:
+            self.fw_var.set(p)
+            self._lock_real_flash()
+            fw_kind, desc = inspect_ufw_kind(open(p, "rb").read())
+            self.banner.configure(text=f"LOADED: {desc}", bg="#283593" if fw_kind == "opensource" else "#006064", fg="#FFF")
+            self.run_test_flash()
 
     def _lock_real_flash(self):
         self.verified_fw = None
@@ -1821,6 +1884,15 @@ class UV5RStandaloneStudio:
         if not port.startswith("/dev/"):
             messagebox.showerror("No Serial Port", "Put radio in UPDATE mode and click Refresh Ports.")
             return
+        fw_kind, _ = inspect_ufw_kind(open(fw, "rb").read())
+        if fw_kind == "opensource":
+            if not messagebox.askyesno(
+                "Open-Source Firmware Warning",
+                "You are flashing a clean-room open-source firmware (Open-UV5R-Mini).\n\n"
+                "Its cable update mode may be experimental. Ensure you have a full flash backup before proceeding.\n\n"
+                "Continue to hardware flash?"
+            ):
+                return
         if not messagebox.askyesno("Confirm Flash", f"Flash {os.path.basename(fw)} ({self.current_variant}) to {port}?\n\nEnsure radio is in UPDATE... mode."): return
         self.banner.configure(text=f"FLASHING {port} ({self.current_variant}) — DO NOT UNPLUG!", bg="#E65100", fg="#FFF")
         self.append_log(f"\n=== REAL HARDWARE FLASH ({port}) ===\nWaiting for handshake...\n\n")
@@ -1837,7 +1909,11 @@ class UV5RStandaloneStudio:
         try:
             proc = subprocess.Popen(cmd, cwd=STUDIO_DIR, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=0)
             if not is_dry_run and proc.stdin:
-                proc.stdin.write("yes\n"); proc.stdin.flush()
+                fw_kind, _ = inspect_ufw_kind(open(fw_path, "rb").read())
+                if fw_kind == "opensource":
+                    proc.stdin.write("I CAN OPEN THE CASE\n")
+                proc.stdin.write("yes\n")
+                proc.stdin.flush()
             while True:
                 ch = proc.stdout.read(1)
                 if not ch:

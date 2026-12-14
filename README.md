@@ -29,3 +29,8 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 ## Windows Quick Start (No Terminal Needed)
 * **Option A (Prebuilt `.exe`):** Download `UV5R_Studio.exe` from the [Releases](../../releases) page, place it in a folder with your stock `.ufw` and MM9PDY `.patch.json` files, and double-click to run.
 * **Option B (Python Launcher):** Download the repository, ensure Python 3 is installed, and double-click `Launch_UV5R_Studio.bat`.
+
+## What's New in v1.2.0 (Master Suite)
+* **One-Click Back to Stock (`v1.1.0`):** Automatically pairs your stock `.ufw` with MM9PDY's `to-stock` recovery patch, verifies via `--port emu`, and restores Baofeng factory firmware safely.
+* **Automatic Variant Detection:** Verifies stock `.ufw` SHA-256 hashes and auto-selects `NRFB V0.05`, `NRFB V0.04`, or `NRF V0.27`.
+* **Universal Firmware & Patch Loader (`v1.2.0`):** Load and flash *any* compatible `.ufw` (including clean-room `Open-UV5R-Mini` builds) or `.patch.json` mod directly from Tab 2.
