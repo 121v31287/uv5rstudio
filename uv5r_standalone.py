@@ -1973,10 +1973,10 @@ class UV5RStandaloneStudio:
                 pass
         self.root.update_idletasks()
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        w, h = min(1260, max(1080, sw - 80)), min(880, max(780, sh - 80))
+        w, h = min(1140, max(980, sw - 80)), min(820, max(720, sh - 80))
         x, y = max(0, (sw - w) // 2), max(0, (sh - h) // 2)
         self.root.geometry(f"{w}x{h}+{x}+{y}")
-        self.root.minsize(1140, 800)
+        self.root.minsize(980, 720)
         self.root.configure(bg="#121212")
 
         self.variant_keys = list(VARIANTS.keys())
@@ -2034,10 +2034,10 @@ class UV5RStandaloneStudio:
         self.tab_flash = tk.Frame(self.nb, bg="#121212")
         self.tab_cp = tk.Frame(self.nb, bg="#121212")
         self.tab_logo = tk.Frame(self.nb, bg="#121212")
-        self.nb.add(self.tab_theme, text="  1. Theme Editor  ")
-        self.nb.add(self.tab_flash, text="  2. Test & Flash Radio  ")
-        self.nb.add(self.tab_cp, text="  3. Channel & Codeplug Clone  ")
-        self.nb.add(self.tab_logo, text="  4. Boot Logo Uploader  ")
+        self.nb.add(self.tab_theme, text=" 01 // THEME STUDIO ")
+        self.nb.add(self.tab_flash, text=" 02 // FLASH DECK ")
+        self.nb.add(self.tab_cp, text=" 03 // CODEPLUG & CHANNELS ")
+        self.nb.add(self.tab_logo, text=" 04 // BOOT LOGO ")
 
         self._build_theme_tab()
         self._build_flash_tab()
@@ -2062,25 +2062,63 @@ class UV5RStandaloneStudio:
         except Exception:
             pass
 
+    def _check_radio_link_ready(self) -> bool:
+        if not getattr(self, "is_running", False):
+            self.refresh_ports()
+        port = self.port_var.get().strip()
+        if port.startswith("/dev/ttyUSB") or port.startswith("/dev/ttyACM"):
+            return os.path.exists(port)
+        return port.upper().startswith("COM")
+
     def _tick_hud(self, step: int):
         try:
             pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
             active = getattr(self, "is_running", False)
-            acc = "#00FF9D" if active else pal["accent"]
+            if step % 28 == 0:
+                self._link_ready = self._check_radio_link_ready()
+            ready = getattr(self, "_link_ready", False)
+
+            verified = bool(getattr(self, "verified_fw", None))
+            if active:
+                acc = pal["accent"]
+                status_txt = "⚡ TX/RX LINK ACTIVE"
+            elif ready and verified:
+                acc = "#FFD600"
+                dot = "◈" if (step // 5) % 2 == 0 else "◇"
+                status_txt = f"{dot} ARMED // FLASH READY"
+            elif ready:
+                acc = "#00E676"
+                dot = "◉" if (step // 6) % 2 == 0 else "◎"
+                status_txt = f"{dot} USB CABLE READY"
+            elif verified:
+                acc = "#FF9100"
+                status_txt = "⚠ FW VERIFIED (NO CABLE)"
+            else:
+                acc = "#FF3B5C"
+                dot = "⊗" if (step // 8) % 2 == 0 else "⊘"
+                status_txt = f"{dot} NO CABLE / PORT"
+
             if step % 6 == 0:
-                if active:
-                    self.hud_pulse.configure(text="⚡ TX/RX LINK ACTIVE", fg=acc)
-                else:
-                    self.hud_pulse.configure(text=f"{'◉' if (step // 6) % 2 == 0 else '◎'} SYSTEM READY", fg=acc)
+                self.hud_pulse.configure(text=status_txt, fg=acc)
 
             # Animated 12-bar RF oscilloscope / carrier equalizer
             sc = self.hud_scope
-            sc.configure(bg=pal["log"], highlightbackground=pal["tab"])
+            sc.configure(bg=pal["log"], highlightbackground=acc if (active or ready) else "#5C1924")
             sc.delete("all")
             import math
             for i in range(12):
-                phase = step * (0.55 if active else 0.22) + i * 0.65
-                amp = (0.5 + 0.45 * math.sin(phase)) if active else (0.18 + 0.14 * math.sin(phase))
+                if active:
+                    phase = step * 0.55 + i * 0.65
+                    amp = 0.5 + 0.45 * math.sin(phase)
+                elif ready and verified:
+                    phase = step * 0.36 + i * 0.65
+                    amp = 0.38 + 0.30 * math.sin(phase)
+                elif ready:
+                    phase = step * 0.24 + i * 0.65
+                    amp = 0.25 + 0.20 * math.sin(phase)
+                else:
+                    phase = step * 0.10 + i * 0.5
+                    amp = 0.08 + 0.05 * math.sin(phase)
                 bh = max(2, int(amp * 16))
                 x0 = 3 + i * 6
                 sc.create_rectangle(x0, 18 - bh, x0 + 4, 18, fill=acc, outline="")
@@ -2095,7 +2133,7 @@ class UV5RStandaloneStudio:
                 rl.create_rectangle(pos - 60, 0, pos + 60, 3, fill=acc, outline="")
                 rl.create_rectangle(pos - 20, 0, pos + 20, 3, fill="#FFFFFF", outline="")
             else:
-                rl.create_rectangle(0, 0, w, 3, fill=pal["accent"], outline="")
+                rl.create_rectangle(0, 0, w, 3, fill=acc if ready else pal["accent"], outline="")
         except Exception:
             pass
         self.root.after(55, lambda: self._tick_hud((step + 1) % 600))
@@ -2351,22 +2389,32 @@ class UV5RStandaloneStudio:
         self.log.insert(tk.END, text)
         self.log.see(tk.END)
 
-    def refresh_ports(self):
+    def _get_usb_serial_ports(self) -> list:
         ports = []
         try:
             from serial.tools import list_ports
-            ports = [p.device for p in list_ports.comports()]
+            for p in list_ports.comports():
+                dev = p.device or ""
+                if dev.startswith("/dev/ttyS"):
+                    continue
+                if getattr(p, "vid", None) is not None or any(k in dev for k in ("ttyUSB", "ttyACM", "cu.usb")) or dev.upper().startswith("COM"):
+                    ports.append(dev)
         except Exception:
             pass
         if not ports:
             ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
+        return ports
+
+    def refresh_ports(self):
+        ports = self._get_usb_serial_ports()
         vals = ports if ports else ["No serial port found"]
         self.port_combo["values"] = vals
         if hasattr(self, "cp_port_combo"):
             self.cp_port_combo["values"] = vals
         if hasattr(self, "logo_port_combo"):
             self.logo_port_combo["values"] = vals
-        self.port_var.set(vals[0])
+        if self.port_var.get() not in vals:
+            self.port_var.set(vals[0])
 
     def pick_stock(self):
         p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("UFW", "*.ufw")])
@@ -3529,9 +3577,19 @@ class UV5RStandaloneStudio:
         if not pal:
             return
         style = ttk.Style()
-        style.configure("TNotebook", background=pal["bg"], borderwidth=0, tabmargins=[2, 4, 2, 0])
-        style.configure("TNotebook.Tab", background=pal["entry"], foreground=pal["fg"], padding=[16, 7], borderwidth=0, font=("Sans", 10, "bold"))
-        style.map("TNotebook.Tab", background=[("selected", pal["tab"]), ("active", pal["bar"])], foreground=[("selected", "#FFFFFF"), ("active", pal["accent"])])
+        style.configure("TNotebook", background=pal["bg"], borderwidth=0, tabmargins=[6, 4, 6, 0])
+        style.configure(
+            "TNotebook.Tab",
+            background=pal["panel"], foreground="#8B949E",
+            padding=[12, 4], borderwidth=1, relief="flat",
+            focuscolor=pal["bg"], font=("Monospace", 8, "bold")
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", pal["entry"]), ("active", pal["bar"])],
+            foreground=[("selected", pal["accent"]), ("active", pal["fg"])],
+            padding=[("selected", [14, 5])]
+        )
         style.configure("Treeview", background=pal["panel"], fieldbackground=pal["panel"], foreground=pal["fg"], rowheight=24, borderwidth=0)
         style.map("Treeview", background=[("selected", pal["tab"])], foreground=[("selected", "#FFFFFF")])
         style.configure("Treeview.Heading", background=pal["bar"], foreground=pal["accent"], relief="flat", padding=[4, 5], font=("Sans", 9, "bold"))
@@ -3549,7 +3607,7 @@ class UV5RStandaloneStudio:
             if isinstance(w, tk.Label):
                 w.configure(bg=pal["bar"], fg=pal["accent"])
 
-        style.configure("TNotebook.Tab", font=("Monospace", 9, "bold"), padding=[16, 8])
+
         style.configure("Treeview", font=("Monospace", 9), rowheight=25)
         style.configure("Treeview.Heading", font=("Monospace", 9, "bold"))
 
@@ -3562,22 +3620,44 @@ class UV5RStandaloneStudio:
                 except Exception:
                     pass
 
+        def _mix_hex(c1: str, c2: str, t: float) -> str:
+            r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
+            r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
+            return f"#{int(r1+(r2-r1)*t):02X}{int(g1+(g2-g1)*t):02X}{int(b1+(b2-b1)*t):02X}"
+
         def bind_hover(btn):
             if getattr(btn, "_hud_hover", False):
                 return
             btn._hud_hover = True
+
+            def breathe(phase: float = 0.0):
+                if not getattr(btn, "_is_hovered", False) or not btn.winfo_exists():
+                    return
+                import math
+                cur_pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+                # Smooth 0.0 -> 1.0 -> 0.0 sine pulse
+                t = 0.5 - 0.5 * math.cos(phase)
+                bg_pulse = _mix_hex(btn._orig_bg, cur_pal["tab"], 0.35 + 0.65 * t)
+                bd_pulse = _mix_hex(cur_pal["tab"], cur_pal["accent"], t)
+                fg_pulse = "#FFFFFF" if t > 0.5 else cur_pal["accent"]
+                btn.configure(bg=bg_pulse, activebackground=bg_pulse, highlightbackground=bd_pulse, fg=fg_pulse, activeforeground=fg_pulse)
+                btn._fade_job = btn.after(40, lambda: breathe(phase + 0.18))
+
             def on_enter(_e):
-                cur_pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+                btn._is_hovered = True
                 if getattr(btn, "_fade_job", None):
                     btn.after_cancel(btn._fade_job)
-                btn.configure(highlightbackground=cur_pal["accent"])
-                self._fade_widget_bg(btn, btn.cget("bg"), cur_pal["tab"])
+                breathe(0.0)
+
             def on_leave(_e):
+                btn._is_hovered = False
                 cur_pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
                 if getattr(btn, "_fade_job", None):
                     btn.after_cancel(btn._fade_job)
-                btn.configure(highlightbackground=cur_pal["entry"])
+                ofg = getattr(btn, "_orig_fg", cur_pal["accent"])
+                btn.configure(highlightbackground=cur_pal["tab"], fg=ofg, activeforeground=ofg, activebackground=cur_pal["tab"])
                 self._fade_widget_bg(btn, btn.cget("bg"), btn._orig_bg)
+
             btn.bind("<Enter>", on_enter)
             btn.bind("<Leave>", on_leave)
 
@@ -3600,11 +3680,25 @@ class UV5RStandaloneStudio:
                 elif isinstance(widget, tk.Text):
                     widget.configure(bg=pal["log"], fg=pal["accent"], insertbackground=pal["accent"], relief="flat", bd=4, highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 9))
                 elif isinstance(widget, tk.Button):
-                    bg = widget.cget("bg")
-                    if bg in ("#2C2C2C", "#2B2B2B", "#333", "#37474F", "#424242"):
+                    txt = str(widget.cget("text"))
+                    # Keep destructive/critical status buttons subtly distinct; unify all standard toolbar buttons to the active HUD skin
+                    if txt.startswith("Step 2: Flash"):
+                        bg = widget.cget("bg")
+                        fg = widget.cget("fg")
+                    elif txt in ("Clear", "Clear Channel"):
+                        bg = "#3A1218"
+                        fg = "#FF8A80"
+                    else:
                         bg = pal["entry"]
+                        fg = pal["accent"]
                     widget._orig_bg = bg
-                    widget.configure(bg=bg, relief="flat", bd=0, padx=8, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["entry"], activebackground=pal["tab"], activeforeground="#FFFFFF", font=("Monospace", 9, "bold"))
+                    widget._orig_fg = fg
+                    widget.configure(
+                        bg=bg, fg=fg, relief="flat", bd=0, padx=6, pady=3, cursor="hand2",
+                        highlightthickness=1, highlightbackground=pal["tab"],
+                        activebackground=pal["tab"], activeforeground="#FFFFFF",
+                        font=("Monospace", 8, "bold")
+                    )
                     bind_hover(widget)
             except Exception:
                 pass
