@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.27.0
+- **Printable Pocket Field Cheatsheet (`File ▾`):** Exports a clean, print-ready HTML frequency & MM9PDY Zone directory (`@media print` formatted for wallet/field cards and mobile viewing).
+
 ## What's New in v1.26.0
 - **Visual Squelch & RF Calibration Tuner (`Radio Config ▾`):** Added a safe, clamped hardware calibration editor (`0xF000–0xFFFF`) with Weak-Signal DX / Balanced / Urban squelch presets, TX power bias controls, battery voltage trim, and automatic backup before writing to the radio.
 

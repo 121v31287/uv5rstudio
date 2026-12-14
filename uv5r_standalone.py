@@ -3008,6 +3008,8 @@ class UV5RStandaloneStudio:
         m_file.add_command(label="Export CHIRP .CSV...", command=self.export_chirp_csv)
         m_file.add_separator()
         m_file.add_command(label="Cross-Radio Export (.IMG)...", command=self.open_cross_radio_export_dialog)
+        m_file.add_separator()
+        m_file.add_command(label="Export Printable Field Cheatsheet (.HTML)...", command=self.export_field_cheatsheet_html)
 
         m_tools = make_hud_menu(bar2, "Tools ▾")
         m_tools.add_command(label="Local Repeaters (2m / 70cm)...", command=self.open_repeater_lookup_dialog)
@@ -3175,6 +3177,79 @@ class UV5RStandaloneStudio:
         dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
         dlg.deiconify()
         dlg.grab_set()
+
+    def export_field_cheatsheet_html(self):
+        import html, webbrowser
+        max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+        rows = []
+        for loc in range(1, max_ch + 1):
+            r = decode_channel_record(loc, self.cp_sparse[(loc - 1) * 32:loc * 32])
+            if r["Frequency"]:
+                rows.append((loc, r))
+        if not rows:
+            messagebox.showinfo("No Channels", "No programmed channels to export.")
+            return
+
+        out_p = filedialog.asksaveasfilename(
+            initialdir=STUDIO_DIR, defaultextension=".html",
+            initialfile=f"field_cheatsheet_{self.current_variant}.html",
+            filetypes=[("Printable HTML Cheatsheet", "*.html")]
+        )
+        if not out_p:
+            return
+
+        zones = decode_zones_block(self.cp_sparse[0xC000:0xD000])
+        zone_cards = ""
+        if zones:
+            items = "".join(
+                f"<li><strong>Z{i+1:02d} {html.escape(zn)}:</strong> Ch {html.escape(format_channel_ranges(zchs))}</li>"
+                for i, (zn, zchs) in enumerate(zones)
+            )
+            zone_cards = f"<div class='zones'><h3>MM9PDY Channel Zones</h3><ul>{items}</ul></div>"
+
+        tr_list = []
+        for loc, r in rows:
+            tone = r["rToneFreq"] if r["Tone"] == "Tone" else (f"TSQL {r['cToneFreq']}" if r["Tone"] == "TSQL" else (f"D{r['DtcsCode']}{r['DtcsPolarity']}" if r["Tone"] == "DTCS" else "—"))
+            dup_off = "RX ONLY" if r["Duplex"] == "off" else (f"{r['Duplex']} {r['Offset']}" if r["Duplex"] else "Simplex")
+            tr_list.append(
+                f"<tr><td>{loc:03d}</td><td><strong>{html.escape(r['Name'] or '—')}</strong></td>"
+                f"<td>{r['Frequency']}</td><td>{dup_off}</td><td>{tone}</td>"
+                f"<td>{r['Power']}</td><td>{r['Mode']}</td></tr>"
+            )
+
+        radio_lbl = html.escape(VARIANTS[self.current_variant]["label"])
+        doc = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>UV-5R Studio Field Cheatsheet</title>
+<style>
+  body {{ font-family: monospace; background: #0f141d; color: #e6edf3; margin: 18px; }}
+  h1 {{ color: #00e5ff; font-size: 18px; margin-bottom: 4px; }}
+  .sub {{ color: #8b949e; font-size: 12px; margin-bottom: 12px; }}
+  .zones {{ background: #12161f; border: 1px solid #0097a7; padding: 8px 12px; margin-bottom: 12px; }}
+  .zones h3 {{ margin: 0 0 6px 0; color: #00e5ff; font-size: 13px; }}
+  .zones ul {{ margin: 0; padding-left: 18px; columns: 2; font-size: 11px; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 11px; }}
+  th {{ background: #181e2a; color: #00e5ff; text-align: left; padding: 5px 6px; border-bottom: 2px solid #0097a7; }}
+  td {{ padding: 4px 6px; border-bottom: 1px solid #1e2636; }}
+  tr:nth-child(even) {{ background: #12161f; }}
+  @media print {{
+    body {{ background: #fff; color: #000; margin: 8px; }}
+    h1, th, .zones h3 {{ color: #000; }}
+    .zones {{ background: #f5f5f5; border: 1px solid #333; }}
+    th {{ background: #e0e0e0; border-bottom: 2px solid #000; }}
+    td {{ border-bottom: 1px solid #ccc; }}
+    tr:nth-child(even) {{ background: #f9f9f9; }}
+  }}
+</style></head><body>
+<h1>◈ UV-5R STUDIO // FIELD FREQUENCY CHEATSHEET</h1>
+<div class="sub">Radio: {radio_lbl} | Programmed Channels: {len(rows)} | Generated: {time.strftime('%Y-%m-%d %H:%M')}</div>
+{zone_cards}
+<table><thead><tr><th>Ch</th><th>Name</th><th>RX (MHz)</th><th>Dup / Offset</th><th>Tone</th><th>Pwr</th><th>Mode</th></tr></thead>
+<tbody>{''.join(tr_list)}</tbody></table></body></html>"""
+
+        open(out_p, "w", encoding="utf-8").write(doc)
+        self._cp_append(f"[SUCCESS] Exported printable field cheatsheet ({len(rows)} ch) -> {os.path.basename(out_p)}")
+        if messagebox.askyesno("Cheatsheet Saved", f"Saved printable field cheatsheet to:\n{os.path.basename(out_p)}\n\nOpen it in your web browser now to view or print?"):
+            webbrowser.open("file://" + os.path.abspath(out_p))
 
     def _cp_append(self, msg: str):
         self.cp_log.insert(tk.END, msg + "\n")
