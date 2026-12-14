@@ -1780,11 +1780,8 @@ class UV5RStandaloneStudio:
         s_ok = "Stock OK" if os.path.exists(cfg["stock"]) else "Select stock .ufw"
         p_ok = "Patch OK" if os.path.exists(patch_path) else "Select patch .json"
         self.var_info.configure(text=f"[{self.current_variant}]  {s_ok}  |  {p_ok}")
-        if initial and os.path.exists(cfg["stock"]):
-            try:
-                self.slots = read_ufw_themes(open(cfg["stock"], "rb").read(), cfg["stock"], cfg["fallback_off"])
-            except Exception:
-                pass
+        if initial:
+            self.fill_all_six_presets(silent=True)
         self._refresh_theme_ui()
 
     def _build_theme_tab(self):
@@ -1879,7 +1876,7 @@ class UV5RStandaloneStudio:
         self.set_group_color("dim", dim)
         self._refresh_theme_ui()
 
-    def fill_all_six_presets(self):
+    def fill_all_six_presets(self, silent=False):
         names = list(PRESET_THEMES.keys())[:6]
         orig_slot = self.current_slot
         for idx, name in enumerate(names):
@@ -1892,7 +1889,8 @@ class UV5RStandaloneStudio:
             self.set_group_color("dim", dim)
         self.current_slot = orig_slot
         self._refresh_theme_ui()
-        messagebox.showinfo("6-Theme Pack Loaded", "Populated Slots 1-6:\n" + "\n".join(f"Slot {i+1}: {n}" for i, n in enumerate(names)))
+        if not silent:
+            messagebox.showinfo("6-Theme Pack Loaded", "Populated Slots 1-6:\n" + "\n".join(f"Slot {i+1}: {n}" for i, n in enumerate(names)))
 
     def set_group_color(self, key: str, c: str):
         s = self.slots[self.current_slot]
