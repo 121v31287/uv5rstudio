@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.26.0
+- **Visual Squelch & RF Calibration Tuner (`Radio Config ▾`):** Added a safe, clamped hardware calibration editor (`0xF000–0xFFFF`) with Weak-Signal DX / Balanced / Urban squelch presets, TX power bias controls, battery voltage trim, and automatic backup before writing to the radio.
+
 ## What's New in v1.25.0
 - **Multi-Radio `.BIN` Firmware Flasher (Tab 2):** Added direct `.bin` firmware verification and USB bootloader flashing (`38400` baud) for **Quansheng UV-K5 / K5(8) / K6** (Egzumer, F4HWN, IJV, stock) and **Tidradio TD-H3 / TD-H8** (`nicFW`, stock) right inside Tab 2.
 

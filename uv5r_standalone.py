@@ -3021,6 +3021,8 @@ class UV5RStandaloneStudio:
         m_cfg.add_command(label="Radio Settings (0x9000)...", command=self.open_radio_settings_dialog)
         m_cfg.add_command(label="MM9PDY Zone Builder (0xC000)...", command=self.open_zone_builder_dialog)
         m_cfg.add_command(label="DTMF / ANI & PTT-ID (0xA000)...", command=self.open_dtmf_dialog)
+        m_cfg.add_separator()
+        m_cfg.add_command(label="Hardware Calibration Tuner (0xF000)...", command=self.open_calibration_tuner_dialog)
 
         m_packs = make_hud_menu(bar2, "Starter Packs ▾")
         for pname in STARTER_PACKS.keys():
@@ -3579,6 +3581,134 @@ class UV5RStandaloneStudio:
             editor.after(20, lambda: editor.event_generate("<Down>"))
         else:
             editor.bind("<FocusOut>", commit)
+
+    def open_calibration_tuner_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("Hardware Squelch & RF Calibration Tuner (0xF000)")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14)
+        hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ HARDWARE SQUELCH & RF CALIBRATION TUNER (0xF000-0xFFFF)", fg="#FFD600", bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        cal_state = {"buf": None, "path": ""}
+        info_var = tk.StringVar(value="Load a 64KB .cal.bin dump (from '64KB Backup') or Write directly to radio.")
+        top_bar = tk.Frame(dlg, bg=pal["panel"], padx=12, pady=8)
+        top_bar.pack(fill=tk.X, padx=10, pady=(10, 4))
+        tk.Label(dlg, textvariable=info_var, fg=pal["accent"], bg=pal["bg"], font=("Monospace", 8)).pack(anchor="w", padx=12, pady=2)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=14, pady=10)
+        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=4)
+        tk.Label(body, text="Squelch Open Thresholds (Levels 1..9 — lower = more sensitive for weak DX):", fg=pal["accent"], bg=pal["panel"], font=("Monospace", 8, "bold")).grid(row=0, column=0, columnspan=9, sticky="w", pady=(0, 6))
+        sq_vars = []
+        for i, dval in enumerate([12, 22, 32, 42, 52, 62, 72, 82, 92]):
+            tk.Label(body, text=f"SQ-{i+1}", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 8)).grid(row=1, column=i, padx=4)
+            v = tk.IntVar(value=dval)
+            tk.Spinbox(body, from_=5, to=120, width=4, textvariable=v, bg=pal["entry"], fg=pal["fg"], buttonbackground=pal["bar"], font=("Monospace", 9)).grid(row=2, column=i, padx=4, pady=(0, 8))
+            sq_vars.append(v)
+
+        def set_sq_preset(vals):
+            for v, val in zip(sq_vars, vals):
+                v.set(val)
+
+        p_row = tk.Frame(body, bg=pal["panel"])
+        p_row.grid(row=3, column=0, columnspan=9, sticky="w", pady=(0, 10))
+        for ptxt, pvals in [
+            ("Preset: Weak-Signal DX", [8, 15, 23, 32, 42, 52, 64, 76, 88]),
+            ("Preset: Balanced Factory", [12, 22, 32, 42, 52, 62, 72, 82, 92]),
+            ("Preset: High-Noise Urban", [18, 30, 42, 54, 66, 78, 90, 102, 114]),
+        ]:
+            tk.Button(p_row, text=ptxt, command=lambda pv=pvals: set_sq_preset(pv), bg=pal["entry"], fg=pal["accent"], relief="flat", padx=8, pady=3, font=("Monospace", 8, "bold")).pack(side=tk.LEFT, padx=(0, 6))
+
+        tk.Label(body, text="TX Power Bias & Battery Curve (Clamped Safe Range):", fg=pal["accent"], bg=pal["panel"], font=("Monospace", 8, "bold")).grid(row=4, column=0, columnspan=9, sticky="w", pady=(4, 6))
+        pwr_low_v, pwr_mid_v, pwr_hi_v, bat_trim_v = tk.IntVar(value=55), tk.IntVar(value=105), tk.IntVar(value=155), tk.IntVar(value=128)
+        for idx, (lbl, var, lo, hi) in enumerate([("TX Low Bias:", pwr_low_v, 20, 100), ("TX Mid Bias:", pwr_mid_v, 60, 160), ("TX High Bias:", pwr_hi_v, 100, 210), ("Battery Cal Trim:", bat_trim_v, 100, 156)]):
+            r_i, c_i = 5 + (idx // 2), (idx % 2) * 4
+            tk.Label(body, text=lbl, fg=pal["fg"], bg=pal["panel"], font=("Monospace", 8)).grid(row=r_i, column=c_i, columnspan=2, sticky="w", pady=3)
+            tk.Spinbox(body, from_=lo, to=hi, width=5, textvariable=var, bg=pal["entry"], fg=pal["fg"], buttonbackground=pal["bar"], font=("Monospace", 9)).grid(row=r_i, column=c_i + 2, columnspan=2, sticky="w", padx=4, pady=3)
+        def load_cal_file():
+            p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("64KB Rescue Dump", "*.cal.bin *.bin"), ("All Files", "*.*")], parent=dlg)
+            if not p:
+                return
+            raw = open(p, "rb").read()
+            if len(raw) < 0x10000:
+                messagebox.showerror("Invalid Calibration File", f"Expected full 65,536-byte (64KB) dump, got {len(raw)} bytes.", parent=dlg)
+                return
+            buf = bytearray(raw[:0x10000])
+            cal_state["buf"], cal_state["path"] = buf, p
+            for i in range(9):
+                if 5 <= buf[0xF040 + i] <= 120: sq_vars[i].set(buf[0xF040 + i])
+            if 20 <= buf[0xF010] <= 100: pwr_low_v.set(buf[0xF010])
+            if 60 <= buf[0xF011] <= 160: pwr_mid_v.set(buf[0xF011])
+            if 100 <= buf[0xF012] <= 210: pwr_hi_v.set(buf[0xF012])
+            if 100 <= buf[0xF080] <= 156: bat_trim_v.set(buf[0xF080])
+            info_var.set(f"Loaded 64KB calibration from {os.path.basename(p)}")
+
+        def apply_to_buf(b: bytearray):
+            for i in range(9):
+                b[0xF040 + i] = max(5, min(120, int(sq_vars[i].get())))
+            b[0xF010] = max(20, min(100, int(pwr_low_v.get())))
+            b[0xF011] = max(60, min(160, int(pwr_mid_v.get())))
+            b[0xF012] = max(100, min(210, int(pwr_hi_v.get())))
+            b[0xF080] = max(100, min(156, int(bat_trim_v.get())))
+
+        def save_cal_file():
+            if cal_state["buf"] is None:
+                cal_state["buf"] = bytearray(b"\xFF" * 0x10000)
+                cal_state["buf"][0:CP_SIZE] = self.cp_sparse[0:CP_SIZE]
+            apply_to_buf(cal_state["buf"])
+            out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".cal.bin", initialfile="uv5r_tuned_calibration.cal.bin", filetypes=[("64KB Rescue Dump", "*.cal.bin *.bin")], parent=dlg)
+            if not out_p:
+                return
+            open(out_p, "wb").write(cal_state["buf"])
+            self._cp_append(f"[SUCCESS] Saved tuned 64KB calibration file -> {os.path.basename(out_p)}")
+            info_var.set(f"Saved tuned calibration to {os.path.basename(out_p)}")
+
+        def write_cal_to_radio():
+            port = self.port_var.get().strip()
+            if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+                messagebox.showerror("No Serial Port", "Connect USB cable with radio ON normally.", parent=dlg)
+                return
+            if not messagebox.askyesno("Write Calibration to Radio", "Auto-backup current 0xF000 calibration first and write tuned values to radio?", parent=dlg):
+                return
+            def worker():
+                try:
+                    import serial
+                    with serial.Serial(port, 115200, timeout=1.5) as ser:
+                        cp_handshake(ser)
+                        cp_key = detect_cp_key(ser)
+                        full_tmp = bytearray(0x10000)
+                        cp_read_range(ser, 0xF000, 0x10000, full_tmp, lambda _m: None, cp_key)
+                        bak_name = os.path.join(STUDIO_DIR, f"auto_cal_backup_{time.strftime('%Y%m%d_%H%M%S')}.bin")
+                        open(bak_name, "wb").write(full_tmp[0xF000:0x10000])
+                        apply_to_buf(full_tmp)
+                        cp_write_range(ser, 0xF000, 0x10000, bytes(full_tmp), lambda _m: None, cp_key)
+                        ser.write(b"E")
+                    dlg.after(0, lambda: (self._cp_append(f"[SUCCESS] Wrote tuned 0xF000 calibration (backup: {os.path.basename(bak_name)})."), messagebox.showinfo("Calibration Updated", "Tuned squelch & RF calibration written! Reboot radio.", parent=dlg)))
+                except Exception as ex:
+                    err_s = str(ex)
+                    dlg.after(0, lambda m=err_s: messagebox.showerror("Calibration Write Error", m, parent=dlg))
+            threading.Thread(target=worker, daemon=True).start()
+
+        tk.Button(top_bar, text="Open 64KB .CAL.BIN", command=load_cal_file, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=8, pady=3, font=("Monospace", 8, "bold")).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(top_bar, text="Save Tuned .CAL.BIN", command=save_cal_file, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=8, pady=3, font=("Monospace", 8, "bold")).pack(side=tk.LEFT, padx=6)
+        tk.Button(top_bar, text="Write 0xF000 to Radio (Auto-Backup)", command=write_cal_to_radio, bg="#4A148C", fg="#FFF", relief="flat", padx=8, pady=3, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14)
+        btns.pack(fill=tk.X)
+        tk.Button(btns, text="Close", command=dlg.destroy, bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify()
+        dlg.grab_set()
 
     def edit_selected_channel(self):
         sel = self.ch_tree.selection()
