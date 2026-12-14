@@ -1356,6 +1356,7 @@ VARIANTS = {
         "stock": os.path.join(STUDIO_DIR, "stock-nrfb-v0.05.ufw"),
         "patch": os.path.join(STUDIO_DIR, "uv5rmini-fw-1.1.2-nrfb-v0.05-hw1.7.patch.json"),
         "alt_patch": os.path.join(STUDIO_DIR, "mm9pdy-firmware/releases/baofeng-uv5rmini/uv5rmini-fw-1.1.2-nrfb-v0.05-hw1.7.patch.json"),
+        "to_stock": "uv5rmini-fw-to-stock-nrfb-v0.05-hw1.7-1.1.2.patch.json",
         "fallback_off": 0x65DB8,
     },
     "nrfb": {
@@ -1363,6 +1364,7 @@ VARIANTS = {
         "stock": os.path.join(STUDIO_DIR, "stock-nrfb-v0.04.ufw"),
         "patch": os.path.join(STUDIO_DIR, "uv5rmini-fw-1.1.2-nrfb-v0.04-hw1.7.patch.json"),
         "alt_patch": os.path.join(STUDIO_DIR, "mm9pdy-firmware/releases/baofeng-uv5rmini/uv5rmini-fw-1.1.2-nrfb-v0.04-hw1.7.patch.json"),
+        "to_stock": "uv5rmini-fw-to-stock-nrfb-v0.04-hw1.7-1.1.2.patch.json",
         "fallback_off": None,
     },
     "nrf": {
@@ -1370,6 +1372,7 @@ VARIANTS = {
         "stock": os.path.join(STUDIO_DIR, "stock-nrf-v0.27.ufw"),
         "patch": os.path.join(STUDIO_DIR, "uv5rmini-fw-1.1.2-nrf-v0.27-hw1.7.patch.json"),
         "alt_patch": os.path.join(STUDIO_DIR, "mm9pdy-firmware/releases/baofeng-uv5rmini/uv5rmini-fw-1.1.2-nrf-v0.27-hw1.7.patch.json"),
+        "to_stock": "uv5rmini-fw-to-stock-nrf-v0.27-hw1.7-1.1.2.patch.json",
         "fallback_off": None,
     },
 }
@@ -1568,6 +1571,8 @@ class UV5RStandaloneStudio:
         btns.pack(fill=tk.X, padx=10, pady=5)
         self.test_btn = tk.Button(btns, text="Step 1: Run Dry-Run Test (--port emu)", command=self.run_test_flash, bg="#00838F", fg="#FFF", font=("Sans", 10, "bold"), padx=12, pady=6)
         self.test_btn.pack(side=tk.LEFT, padx=4)
+        self.restore_btn = tk.Button(btns, text="Back to Stock (Factory Restore)", command=self.prepare_back_to_stock, bg="#EF6C00", fg="#FFF", font=("Sans", 10, "bold"), padx=10, pady=6)
+        self.restore_btn.pack(side=tk.LEFT, padx=6)
         self.flash_btn = tk.Button(btns, text="Step 2: Flash Radio Now (Locked - Run Test First)", command=self.run_real_flash, bg="#424242", fg="#999", state=tk.DISABLED, font=("Sans", 10, "bold"), padx=12, pady=6)
         self.flash_btn.pack(side=tk.RIGHT, padx=4)
 
@@ -1708,7 +1713,68 @@ class UV5RStandaloneStudio:
 
     def pick_stock(self):
         p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("UFW", "*.ufw")])
-        if p: self.stock_var.set(p); self._lock_real_flash()
+        if not p:
+            return
+        self.stock_var.set(p)
+        self._lock_real_flash()
+        try:
+            digest = hashlib.sha256(open(p, "rb").read()).hexdigest()
+            matched = next((k for k, v in KINDS.items() if v["stockSha"] == digest), None)
+            if matched and matched != self.current_variant:
+                self.var_combo.current(self.variant_keys.index(matched))
+                self.current_variant = matched
+                cfg = VARIANTS[matched]
+                patch_path = cfg["patch"] if os.path.exists(cfg["patch"]) else cfg["alt_patch"]
+                if os.path.exists(patch_path):
+                    self.patch_var.set(patch_path)
+                self.var_info.configure(text=f"[{matched}] Auto-detected from Stock SHA-256!")
+                messagebox.showinfo("Variant Auto-Detected", f"Detected {VARIANTS[matched]['label']} from stock file SHA-256.")
+            elif not matched:
+                messagebox.showwarning("Unrecognized Stock SHA-256", "This .ufw file does not match any known stock SHA-256 (NRF V0.27, NRFB V0.04, or NRFB V0.05).")
+        except Exception as e:
+            messagebox.showerror("Read Error", str(e))
+
+    def prepare_back_to_stock(self):
+        if self.is_running:
+            return
+        stock_p = self.stock_var.get().strip()
+        if not os.path.exists(stock_p):
+            messagebox.showerror("Missing Stock File", "Select your verified stock-*.ufw file first.")
+            return
+        cfg = VARIANTS[self.current_variant]
+        fname = cfg["to_stock"]
+        candidates = [
+            os.path.join(STUDIO_DIR, fname),
+            os.path.join(STUDIO_DIR, "to-stock", fname),
+            os.path.join(STUDIO_DIR, "mm9pdy-firmware/releases/baofeng-uv5rmini/to-stock", fname),
+        ]
+        to_stock_p = next((c for c in candidates if os.path.exists(c)), None)
+        if not to_stock_p:
+            to_stock_p = filedialog.askopenfilename(
+                initialdir=STUDIO_DIR,
+                title=f"Select {fname}",
+                filetypes=[("To-Stock Patch JSON", "*.patch.json *.json")]
+            )
+        if not to_stock_p:
+            return
+        if not messagebox.askyesno(
+            "Back to Stock Recovery",
+            f"Build factory restore image for {cfg['label']}?\n\n"
+            f"Stock: {os.path.basename(stock_p)}\n"
+            f"Patch: {os.path.basename(to_stock_p)}\n\n"
+            "This restores Baofeng factory firmware (with cable update mode intact) and runs a dry-run verification first."
+        ):
+            return
+        try:
+            restored = apply_patch(json.load(open(to_stock_p, encoding="utf-8")), open(stock_p, "rb").read())
+            out_p = os.path.join(STUDIO_DIR, f"restore-stock-{self.current_variant}.ufw")
+            open(out_p, "wb").write(restored)
+            self.fw_var.set(out_p)
+            self._lock_real_flash()
+            self.append_log(f"=== PREPARED FACTORY RESTORE IMAGE ===\nSaved: {os.path.basename(out_p)} ({len(restored)} bytes)\nRunning mandatory dry-run check...\n\n")
+            self.run_test_flash()
+        except Exception as e:
+            messagebox.showerror("Back to Stock Failed", str(e))
 
     def pick_patch(self):
         p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("Patch JSON", "*.json")])
