@@ -1,3 +1,12 @@
+## Screenshots
+
+<table>
+  <tr>
+    <td><strong>1. Theme Editor</strong><br><img src="theme_editor.png" width="420"></td>
+    <td><strong>2. Safe Flasher</strong><br><img src="flash_studio.png" width="420"></td>
+  </tr>
+</table>
+
 # UV-5R Mini Standalone Theme & Flash Studio
 
 A single-file Python GUI studio for customizing the 6 built-in RGB565 color themes and safely flashing firmware on **Baofeng UV-5R Mini (Hardware V1.7)** radios—including **NRFB V0.05 (Mini 5)**, **NRFB V0.04**, and **NRF V0.27**.
