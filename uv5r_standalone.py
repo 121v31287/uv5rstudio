@@ -790,7 +790,7 @@ class Cancelled(Exception):
 
 def open_trace():
     """A file for every byte in and every frame out, with times, for finding out why an update stalled."""
-    d = os.path.join(os.path.dirname(HERE), 'build', 'flash-logs')
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build', 'flash-logs')
     try:
         os.makedirs(d, exist_ok=True)
         path = os.path.join(d, time.strftime('flash-%Y%m%d-%H%M%S.log'))
@@ -1076,7 +1076,7 @@ def gui():
     root.minsize(720, 520)
     ev = queue.Queue()
     state = {'radio': None, 'busy': False, 'cancel': threading.Event()}
-    default_stock = os.path.join(os.path.dirname(HERE), 'firmware', 'stock-nrf-v0.27.ufw')
+    default_stock = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'firmware', 'stock-nrf-v0.27.ufw')
     EMU = 'Emulated radio (built in)'
 
     v_stock = tk.StringVar(value=default_stock if os.path.exists(default_stock) else '')
@@ -1108,7 +1108,7 @@ def gui():
     ttk.Entry(what, textvariable=v_fw).pack(side='left', fill='x', expand=True, padx=6)
 
     def browse_fw():
-        f = filedialog.askopenfilename(initialdir=os.path.join(os.path.dirname(HERE), 'build'),
+        f = filedialog.askopenfilename(initialdir=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build'),
                                        filetypes=[('Patch or UFW', '*.json *.ufw'), ('All', '*.*')])
         if f:
             v_fw.set(f)
@@ -1178,7 +1178,7 @@ def gui():
                     k = kind_of_stock(open(v_stock.get(), 'rb').read())
                 except OSError:
                     k = None
-                ref = os.path.join(os.path.dirname(HERE), 'build', REFERENCE.get(k, REFERENCE['nrf']))
+                ref = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build', REFERENCE.get(k, REFERENCE['nrf']))
                 if not os.path.exists(ref):
                     raise ValueError('%s is missing. Make it once: make %s TOOLCHAIN=... (docs/BUILDING.md).'
                                      % (ref, {'nrfb': 'ufw-nrfb', 'nrfb05': 'ufw-nrfb05'}.get(k, 'ufw')))
@@ -1312,7 +1312,7 @@ def gui():
 def main():
     ap = argparse.ArgumentParser(description='Open UV-5R Mini flasher (GUI without --cli)')
     ap.add_argument('--cli', action='store_true')
-    ap.add_argument('--stock', default=os.path.join(os.path.dirname(HERE), 'firmware', 'stock-nrf-v0.27.ufw'))
+    ap.add_argument('--stock', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'firmware', 'stock-nrf-v0.27.ufw'))
     ap.add_argument('--firmware')
     ap.add_argument('--radio', choices=('nrf', 'nrfb', 'nrfb05'),
                     help='which kind of radio: nrf (stock V0.27), nrfb (V0.04) or nrfb05 (V0.05). Default: whatever '
