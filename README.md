@@ -61,6 +61,10 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 * **CHIRP `.csv` Direct Import (Tab 3):** Convert standard CHIRP / RepeaterBook `.csv` exports directly into CHIRP-compatible `.img` files and upload them to the radio.
 * **Linux Application Menu Installer (`install_linux.sh`):** Adds a clickable **UV-5R Mini Theme & Flash Studio** launcher to Ubuntu/Debian desktop menus.
 
+## What's New in v1.6.0
+* **Built-In 999-Channel & Frequency Spreadsheet Editor (Tab 3):** View, add, edit, and clear channels directly inside the Studio without needing external software, with double-click channel editing, **Programmed Only** filtering, and full CHIRP `.img` / `.csv` import & export.
+* **Privacy-Safe Defaults:** Starts with a clean channel table and generic national simplex/NOAA preview channels (`146.52000` / `162.55000`).
+
 ## Disclaimer & Limitation of Liability
 **USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
 
