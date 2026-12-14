@@ -76,6 +76,9 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 ## What's New in v1.11.0
 * **Multi-Radio Channel & Codeplug Support:** Added support for **Baofeng UV-17 Pro**, **UV-21 Pro**, and **UV-25** (`1000` channels, native CHIRP `.img`/`.csv`, Starter Packs, and Radio Settings) in Tab 3, with automatic firmware-flash lockout when a non-UV-5R Mini model is selected.
 
+## What's New in v1.20.0
+- **Smart Zone-Sync Compact & Sort (Tab 3):** Added `Compact & Sort` to pack channels tightly into `Ch 001..N` (preserving order, sorting A–Z by Name, or sorting Low–High by RX Frequency) while automatically remapping all MM9PDY Zone channel bitmasks (`0xC000`).
+
 ## What's New in v1.19.0
 - **Built-In Local Repeater Proximity Lookup (Tab 3):** Added `Local Repeaters` powered by HearHam's open repeater directory (with local offline caching) to search on-air 2m and 70cm repeaters by ZIP code or City/State and radius (miles), automatically calculate offsets and CTCSS PL tones, append selected repeaters into open channel slots, and auto-create a matching MM9PDY Zone (`0xC000`).
 

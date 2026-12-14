@@ -2693,6 +2693,7 @@ class UV5RStandaloneStudio:
         tk.Button(bar2, text="DTMF / ANI", command=self.open_dtmf_dialog, bg="#006064", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="RX-Lock OOB", command=self.lock_out_of_band_tx, bg="#4A148C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="Local Repeaters", command=self.open_repeater_lookup_dialog, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
+        tk.Button(bar2, text="Compact & Sort", command=self.open_compact_sort_dialog, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="Edit Selected", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Bulk Edit", command=self.bulk_edit_channels, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Find Dupes", command=self.find_duplicate_channels, bg="#E65100", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
@@ -3197,6 +3198,105 @@ class UV5RStandaloneStudio:
         if first_entry:
             first_entry.focus_set()
             first_entry.select_range(0, tk.END)
+
+    def open_compact_sort_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("Smart Zone-Sync Compact & Sort")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14)
+        hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ SMART CHANNEL ORGANIZER // AUTO-ZONE REMAPPING", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=16, pady=12)
+        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        tk.Label(
+            body,
+            text="Pack channels into Ch 001..N without blank gaps, optionally sort them,\nand automatically update all MM9PDY Zone bitmasks (0xC000) to match:",
+            fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9), justify="left"
+        ).pack(anchor="w", pady=(0, 10))
+
+        mode_var = tk.StringVar(value="compact")
+        for val, label in [
+            ("compact", "Compact Gaps Only (Keep Current Channel Order -> Ch 001..N)"),
+            ("name", "Sort by Channel Name (A -> Z) + Compact Gaps"),
+            ("freq", "Sort by RX Frequency (Low -> High MHz) + Compact Gaps"),
+        ]:
+            tk.Radiobutton(
+                body, text=label, variable=mode_var, value=val,
+                bg=pal["panel"], fg=pal["accent"], selectcolor=pal["entry"],
+                activebackground=pal["panel"], activeforeground=pal["accent"],
+                font=("Monospace", 9, "bold")
+            ).pack(anchor="w", pady=3)
+
+        def run_organize(_e=None):
+            max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+            entries = []
+            for loc in range(1, max_ch + 1):
+                off = (loc - 1) * 32
+                raw = bytes(self.cp_sparse[off:off + 32])
+                row = decode_channel_record(loc, raw)
+                if not row["Frequency"]:
+                    continue
+                try:
+                    mhz = float(row["Frequency"])
+                except ValueError:
+                    mhz = 0.0
+                entries.append((loc, row["Name"].upper(), mhz, raw))
+
+            if not entries:
+                messagebox.showinfo("No Channels", "No programmed channels to organize.", parent=dlg)
+                return
+
+            m = mode_var.get()
+            if m == "name":
+                entries.sort(key=lambda x: (x[1] == "", x[1], x[2], x[0]))
+            elif m == "freq":
+                entries.sort(key=lambda x: (x[2], x[1], x[0]))
+
+            loc_map = {}
+            new_area = bytearray(b"\xFF" * (max_ch * 32))
+            for new_idx, (old_loc, _, _, raw) in enumerate(entries, start=1):
+                loc_map[old_loc] = new_idx
+                new_area[(new_idx - 1) * 32:new_idx * 32] = raw
+
+            self.cp_sparse[0:max_ch * 32] = new_area
+
+            # Remap MM9PDY Zones (0xC000) so existing zones follow moved channels
+            zones = decode_zones_block(self.cp_sparse[0xC000:0xD000])
+            remapped_zones = 0
+            if zones:
+                updated_zones = []
+                for zname, zchs in zones:
+                    new_chs = {loc_map[c] for c in zchs if c in loc_map}
+                    updated_zones.append((zname, new_chs))
+                    remapped_zones += 1
+                self.cp_sparse[0xC000:0xD000] = encode_zones_block(updated_zones)
+
+            self._refresh_channel_table()
+            z_note = f" + remapped {remapped_zones} Zone(s)" if remapped_zones else ""
+            self._cp_append(f"[SUCCESS] Organized {len(entries)} channel(s) into Ch 001-{len(entries):03d} ({m}){z_note}.")
+            dlg.destroy()
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14)
+        btns.pack(fill=tk.X)
+        tk.Button(btns, text="Apply & Remap Zones", command=run_organize, bg=pal["entry"], fg=pal["accent"], relief="flat", bd=0, padx=12, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["accent"], font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=(6, 0))
+        tk.Button(btns, text="Cancel", command=dlg.destroy, bg=pal["entry"], fg=pal["fg"], relief="flat", bd=0, padx=12, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=6)
+
+        dlg.bind("<Return>", run_organize)
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify()
+        dlg.grab_set()
 
     def open_repeater_lookup_dialog(self):
         pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
