@@ -1541,6 +1541,97 @@ def unpack_to_sparse(raw: bytes) -> bytearray:
         raise ValueError(f"Unrecognized codeplug size ({len(raw)} bytes).")
     return sparse
 
+# --- Boot Logo Studio Engine (128x128 Little-Endian RGB565, Open-UV5R-Mini "P"/"Q" Protocol) ---
+PIC_W, PIC_H = 128, 128
+PIC_BYTES = PIC_W * PIC_H * 2
+
+def image_file_to_rgb565(path: str, fit_contain: bool = False) -> bytes:
+    out = bytearray(PIC_BYTES)
+    try:
+        from PIL import Image
+        im = Image.open(path).convert("RGB")
+        if fit_contain:
+            im.thumbnail((PIC_W, PIC_H), Image.Resampling.LANCZOS)
+            canvas = Image.new("RGB", (PIC_W, PIC_H), (0, 0, 0))
+            canvas.paste(im, ((PIC_W - im.width) // 2, (PIC_H - im.height) // 2))
+            im = canvas
+        else:
+            scale = max(PIC_W / im.width, PIC_H / im.height)
+            nw, nh = int(round(im.width * scale)), int(round(im.height * scale))
+            im = im.resize((nw, nh), Image.Resampling.LANCZOS)
+            left, top = (nw - PIC_W) // 2, (nh - PIC_H) // 2
+            im = im.crop((left, top, left + PIC_W, top + PIC_H))
+        px = list(im.getdata())
+        for i, (r, g, b) in enumerate(px):
+            v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+            out[i * 2] = v & 0xFF
+            out[i * 2 + 1] = v >> 8
+        return bytes(out)
+    except ImportError:
+        # Fallback using built-in tkinter PhotoImage (supports PNG/GIF/PPM without Pillow)
+        img = tk.PhotoImage(file=path)
+        iw, ih = img.width(), img.height()
+        scale = min(PIC_W / iw, PIC_H / ih) if fit_contain else max(PIC_W / iw, PIC_H / ih)
+        nw, nh = max(1, int(round(iw * scale))), max(1, int(round(ih * scale)))
+        ox, oy = (PIC_W - nw) // 2, (PIC_H - nh) // 2
+        for y in range(PIC_H):
+            sy = int((y - oy) / scale)
+            for x in range(PIC_W):
+                sx = int((x - ox) / scale)
+                if 0 <= sx < iw and 0 <= sy < ih:
+                    r, g, b = img.get(sx, sy)
+                else:
+                    r, g, b = 0, 0, 0
+                v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+                idx = (y * PIC_W + x) * 2
+                out[idx] = v & 0xFF
+                out[idx + 1] = v >> 8
+        return bytes(out)
+
+def rgb565_to_photoimage(pix: bytes) -> tk.PhotoImage:
+    # Build P6 PPM header in memory so tkinter renders 128x128 RGB565 instantaneously
+    rgb = bytearray(PIC_W * PIC_H * 3)
+    for i in range(PIC_W * PIC_H):
+        v = pix[i * 2] | (pix[i * 2 + 1] << 8)
+        rgb[i * 3] = ((v >> 11) & 31) * 255 // 31
+        rgb[i * 3 + 1] = ((v >> 5) & 63) * 255 // 63
+        rgb[i * 3 + 2] = (v & 31) * 255 // 31
+    ppm = f"P6\n{PIC_W} {PIC_H}\n255\n".encode("ascii") + bytes(rgb)
+    return tk.PhotoImage(data=ppm, format="PPM")
+
+def pic_hello(ser):
+    for _ in range(4):
+        ser.reset_input_buffer()
+        ser.write(b"PROGRAMCOLORPROU")
+        r = ser.read(1)
+        if r == b"\x06":
+            return
+    raise IOError("Radio did not answer hello. Ensure it is ON in normal mode (Open-UV5R-Mini firmware).")
+
+def pic_read_all(ser, log_cb) -> bytes:
+    out = bytearray(PIC_BYTES)
+    for off in range(0, PIC_BYTES, 0x80):
+        ser.write(b"Q" + struct.pack(">HB", off, 0x80))
+        r = ser.read(4 + 0x80)
+        if len(r) != 4 + 0x80 or r[0] != 0x51:
+            raise IOError(f"Picture read unsupported or failed at 0x{off:04X} (requires Open-UV5R-Mini firmware).")
+        out[off:off + 0x80] = r[4:]
+        if off % 0x2000 == 0:
+            log_cb(f"  Read {off} / {PIC_BYTES} bytes...")
+    return bytes(out)
+
+def pic_write_all(ser, pix: bytes, log_cb):
+    for off in range(0, PIC_BYTES, 0x80):
+        ser.write(b"P" + struct.pack(">HB", off, 0x80) + pix[off:off + 0x80])
+        if ser.read(1) != b"\x06":
+            raise IOError(f"Picture write rejected at 0x{off:04X} (requires Open-UV5R-Mini firmware).")
+        if off % 0x2000 == 0:
+            log_cb(f"  Wrote {off} / {PIC_BYTES} bytes...")
+    log_cb("Verifying read-back from external flash...")
+    verify = pic_read_all(ser, lambda _: None)
+    if verify != pix:
+        raise IOError("Read-back verification mismatch!")
+
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -1580,13 +1671,16 @@ class UV5RStandaloneStudio:
         self.tab_theme = tk.Frame(self.nb, bg="#121212")
         self.tab_flash = tk.Frame(self.nb, bg="#121212")
         self.tab_cp = tk.Frame(self.nb, bg="#121212")
+        self.tab_logo = tk.Frame(self.nb, bg="#121212")
         self.nb.add(self.tab_theme, text="  1. Theme Editor  ")
         self.nb.add(self.tab_flash, text="  2. Test & Flash Radio  ")
         self.nb.add(self.tab_cp, text="  3. Channel & Codeplug Clone  ")
+        self.nb.add(self.tab_logo, text="  4. Boot Logo Uploader  ")
 
         self._build_theme_tab()
         self._build_flash_tab()
         self._build_codeplug_tab()
+        self._build_logo_tab()
         self._on_variant_change(initial=True)
         self.refresh_ports()
 
@@ -1826,6 +1920,8 @@ class UV5RStandaloneStudio:
         self.port_combo["values"] = vals
         if hasattr(self, "cp_port_combo"):
             self.cp_port_combo["values"] = vals
+        if hasattr(self, "logo_port_combo"):
+            self.logo_port_combo["values"] = vals
         self.port_var.set(vals[0])
 
     def pick_stock(self):
@@ -2207,6 +2303,158 @@ class UV5RStandaloneStudio:
             finally:
                 self.is_running = False
                 self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.NORMAL), self.cp_write_btn.configure(state=tk.NORMAL)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _build_logo_tab(self):
+        pad = {"padx": 10, "pady": 6}
+        self.logo_banner = tk.Label(self.tab_logo, text="BOOT LOGO STUDIO (128x128 RGB565) — Normal Mode 115200 Baud (Open-UV5R-Mini Firmware)", bg="#311B92", fg="#EDE7F6", font=("Sans", 10, "bold"), pady=8)
+        self.logo_banner.pack(fill=tk.X, padx=10, pady=(10, 4))
+
+        self.logo_pix = bytes([0x00] * PIC_BYTES)
+        self.logo_fit_var = tk.BooleanVar(value=False)
+        self.logo_path_var = tk.StringVar(value="")
+
+        top = tk.LabelFrame(self.tab_logo, text=" 1. Select & Format Power-On Image ", fg="#80DEEA", bg="#1A1A1A", font=("Sans", 10, "bold"))
+        top.pack(fill=tk.X, **pad)
+
+        r1 = tk.Frame(top, bg="#1A1A1A")
+        r1.pack(fill=tk.X, padx=8, pady=5)
+        tk.Button(r1, text="Choose Image (PNG/JPG/BMP)", command=self.pick_logo_image, bg="#4527A0", fg="#FFF", font=("Sans", 9, "bold"), padx=10).pack(side=tk.LEFT)
+        tk.Checkbutton(r1, text="Fit Whole Picture (Black Bars)", variable=self.logo_fit_var, command=self._reload_logo_image, bg="#1A1A1A", fg="#CE93D8", selectcolor="#262626").pack(side=tk.LEFT, padx=12)
+        tk.Button(r1, text="Save .BIN", command=self.save_logo_bin, bg="#333", fg="#FFF").pack(side=tk.RIGHT, padx=4)
+        tk.Button(r1, text="Load .BIN", command=self.load_logo_bin, bg="#333", fg="#FFF").pack(side=tk.RIGHT, padx=4)
+
+        r2 = tk.Frame(top, bg="#1A1A1A")
+        r2.pack(fill=tk.X, padx=8, pady=5)
+        tk.Label(r2, text="Serial Port:", fg="#CCC", bg="#1A1A1A").pack(side=tk.LEFT)
+        self.logo_port_combo = ttk.Combobox(r2, textvariable=self.port_var, width=24, state="readonly")
+        self.logo_port_combo.pack(side=tk.LEFT, padx=8)
+        tk.Button(r2, text="Refresh Ports", command=self.refresh_ports, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=4)
+        tk.Button(r2, text="Clear Logo (Blank)", command=self.clear_logo_on_radio, bg="#424242", fg="#FFF").pack(side=tk.RIGHT, padx=4)
+        tk.Button(r2, text="Download Current Logo", command=self.download_logo_from_radio, bg="#00838F", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=4)
+        tk.Button(r2, text="Upload Logo to Radio", command=self.upload_logo_to_radio, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=4)
+
+        mid = tk.Frame(self.tab_logo, bg="#121212")
+        mid.pack(fill=tk.BOTH, expand=True, padx=10, pady=4)
+
+        prev_box = tk.LabelFrame(mid, text=" 128x128 LCD Preview (2x Zoom) ", fg="#CE93D8", bg="#1A1A1A", padx=14, pady=10, font=("Sans", 9, "bold"))
+        prev_box.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
+        self.logo_canvas = tk.Canvas(prev_box, width=256, height=256, bg="#000", highlightthickness=2, highlightbackground="#555")
+        self.logo_canvas.pack()
+        tk.Label(prev_box, text="Note: Live cable logo upload\nrequires Open-UV5R-Mini firmware.", fg="#B0BEC5", bg="#1A1A1A", font=("Sans", 8)).pack(pady=(8, 0))
+
+        self.logo_log = tk.Text(mid, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 9), wrap=tk.WORD)
+        self.logo_log.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+        self._render_logo_preview()
+
+    def _logo_append(self, msg: str):
+        self.logo_log.insert(tk.END, msg + "\n")
+        self.logo_log.see(tk.END)
+
+    def _render_logo_preview(self):
+        self.logo_canvas.delete("all")
+        if all(b == 0xFF for b in self.logo_pix):
+            self.logo_canvas.create_text(128, 128, text="BLANK (No Boot Logo)", fill="#777", font=("Sans", 10, "bold"))
+            return
+        img = rgb565_to_photoimage(self.logo_pix).zoom(2, 2)
+        self._logo_tk_img = img
+        self.logo_canvas.create_image(0, 0, anchor="nw", image=img)
+
+    def pick_logo_image(self):
+        p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("Images", "*.png *.jpg *.jpeg *.bmp *.gif *.ppm"), ("All Files", "*.*")])
+        if p:
+            self.logo_path_var.set(p)
+            self._reload_logo_image()
+
+    def _reload_logo_image(self):
+        p = self.logo_path_var.get()
+        if not p or not os.path.exists(p):
+            return
+        try:
+            self.logo_pix = image_file_to_rgb565(p, self.logo_fit_var.get())
+            self._render_logo_preview()
+            self._logo_append(f"Loaded & converted {os.path.basename(p)} -> 128x128 RGB565 ({PIC_BYTES} bytes).")
+        except Exception as e:
+            messagebox.showerror("Image Error", f"Could not load image:\n{e}\n\nTip: Install Pillow ('pip install pillow') for JPG/BMP support.")
+
+    def save_logo_bin(self):
+        p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="boot-picture.bin", filetypes=[("RGB565 Binary", "*.bin")])
+        if p:
+            open(p, "wb").write(self.logo_pix)
+            self._logo_append(f"Saved {os.path.basename(p)} ({len(self.logo_pix)} bytes).")
+
+    def load_logo_bin(self):
+        p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("RGB565 Binary", "*.bin")])
+        if p and os.path.getsize(p) == PIC_BYTES:
+            self.logo_pix = open(p, "rb").read()
+            self._render_logo_preview()
+            self._logo_append(f"Loaded {os.path.basename(p)}.")
+
+    def download_logo_from_radio(self):
+        if self.is_running: return
+        port = self.port_var.get().strip()
+        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            messagebox.showerror("No Serial Port", "Connect cable with radio ON normally and click Refresh Ports.")
+            return
+        self.logo_log.delete("1.0", tk.END)
+        self.logo_banner.configure(text=f"READING BOOT LOGO FROM {port}...", bg="#006064", fg="#FFF")
+
+        def worker():
+            self.is_running = True
+            try:
+                import serial
+                with serial.Serial(port, 115200, timeout=1.5) as ser:
+                    pic_hello(ser)
+                    pix = pic_read_all(ser, lambda m: self.root.after(0, self._logo_append, m))
+                    ser.write(b"E")
+                self.logo_pix = pix
+                self.root.after(0, self._render_logo_preview)
+                self.root.after(0, self._logo_append, "[SUCCESS] Downloaded boot logo from radio!")
+                self.root.after(0, lambda: self.logo_banner.configure(text="BOOT LOGO DOWNLOADED!", bg="#2E7D32", fg="#FFF"))
+            except Exception as e:
+                self.root.after(0, self._logo_append, f"[ERROR] {e}")
+                self.root.after(0, lambda: self.logo_banner.configure(text="LOGO READ FAILED — Requires Open-UV5R-Mini Firmware", bg="#B71C1C", fg="#FFF"))
+            finally:
+                self.is_running = False
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def clear_logo_on_radio(self):
+        self.logo_pix = bytes([0xFF] * PIC_BYTES)
+        self._render_logo_preview()
+        self.upload_logo_to_radio(is_clear=True)
+
+    def upload_logo_to_radio(self, is_clear=False):
+        if self.is_running: return
+        port = self.port_var.get().strip()
+        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            messagebox.showerror("No Serial Port", "Connect cable with radio ON normally and click Refresh Ports.")
+            return
+        action = "clear the boot logo" if is_clear else "upload this 128x128 boot logo"
+        if not messagebox.askyesno("Confirm Boot Logo Upload", f"Ready to {action} to {port}?\n\nEnsure radio is ON in normal mode (Open-UV5R-Mini firmware)."):
+            return
+        self.logo_log.delete("1.0", tk.END)
+        self.logo_banner.configure(text=f"UPLOADING BOOT LOGO TO {port}...", bg="#E65100", fg="#FFF")
+        pix_copy = bytes(self.logo_pix)
+
+        def worker():
+            self.is_running = True
+            try:
+                import serial
+                with serial.Serial(port, 115200, timeout=2.0) as ser:
+                    pic_hello(ser)
+                    pic_write_all(ser, pix_copy, lambda m: self.root.after(0, self._logo_append, m))
+                    ser.write(b"E")
+                self.root.after(0, self.root.bell)
+                self.root.after(0, self._logo_append, "[SUCCESS] Boot logo uploaded and verified! Power cycle radio to view.")
+                self.root.after(0, lambda: self.logo_banner.configure(text="BOOT LOGO UPLOAD COMPLETE!", bg="#2E7D32", fg="#FFF"))
+                self.root.after(0, lambda: messagebox.showinfo("Upload Complete", "Boot logo uploaded! Turn the radio OFF and ON to see it."))
+            except Exception as e:
+                self.root.after(0, self._logo_append, f"[ERROR] {e}")
+                self.root.after(0, lambda: self.logo_banner.configure(text="LOGO UPLOAD FAILED — Requires Open-UV5R-Mini Firmware", bg="#B71C1C", fg="#FFF"))
+            finally:
+                self.is_running = False
 
         threading.Thread(target=worker, daemon=True).start()
 

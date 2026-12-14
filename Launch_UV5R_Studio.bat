@@ -14,7 +14,7 @@ if %errorlevel% neq 0 (
 python -c "import serial" >nul 2>nul
 if %errorlevel% neq 0 (
     echo Installing required pyserial library...
-    python -m pip install pyserial
+    python -m pip install pyserial pillow
 )
 
 start "" pythonw uv5r_standalone.py
