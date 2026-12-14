@@ -2020,7 +2020,7 @@ class UV5RStandaloneStudio:
         self.canvas.create_text(10, 10, text="CH-A  N  H", fill=c[6], anchor="w", font=("Monospace", 9, "bold"))
         self.canvas.create_text(230, 10, text="BAT", fill=c[10], anchor="e", font=("Monospace", 9, "bold"))
         self.canvas.create_rectangle(6, 25, 234, 92, fill=c[3], outline=c[6], width=2)
-        self.canvas.create_text(14, 42, text="PATASKALA RPT", fill=c[6], anchor="w", font=("Monospace", 12, "bold"))
+        self.canvas.create_text(14, 42, text="SIMPLEX 1", fill=c[6], anchor="w", font=("Monospace", 12, "bold"))
         self.canvas.create_text(14, 70, text="146.520.00", fill=c[2], anchor="w", font=("Monospace", 14, "bold"))
         self.canvas.create_line(0, 100, 240, 100, fill=c[5], width=2)
         self.canvas.create_rectangle(0, 101, 240, 192, fill=c[14], outline="")
