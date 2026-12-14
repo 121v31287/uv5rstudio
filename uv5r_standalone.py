@@ -2692,6 +2692,7 @@ class UV5RStandaloneStudio:
         tk.Button(bar2, text="Zone Builder", command=self.open_zone_builder_dialog, bg="#6A1B9A", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="DTMF / ANI", command=self.open_dtmf_dialog, bg="#006064", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="RX-Lock OOB", command=self.lock_out_of_band_tx, bg="#4A148C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
+        tk.Button(bar2, text="Local Repeaters", command=self.open_repeater_lookup_dialog, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="Edit Selected", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Bulk Edit", command=self.bulk_edit_channels, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Find Dupes", command=self.find_duplicate_channels, bg="#E65100", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
@@ -3196,6 +3197,220 @@ class UV5RStandaloneStudio:
         if first_entry:
             first_entry.focus_set()
             first_entry.select_range(0, tk.END)
+
+    def open_repeater_lookup_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("Local Repeater Lookup (2m / 70cm)")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=12)
+        hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ LOCAL REPEATER PROXIMITY FINDER", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        ctrl = tk.Frame(dlg, bg=pal["panel"], padx=12, pady=10)
+        ctrl.pack(fill=tk.X, padx=10, pady=(10, 4))
+        tk.Label(ctrl, text="ZIP or City, ST:", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9, "bold")).grid(row=0, column=0, sticky="w", padx=(0, 6))
+        loc_var = tk.StringVar(value="43062")
+        loc_ent = tk.Entry(ctrl, textvariable=loc_var, bg=pal["entry"], fg=pal["fg"], insertbackground=pal["accent"], width=20, font=("Monospace", 9))
+        loc_ent.grid(row=0, column=1, padx=4)
+
+        tk.Label(ctrl, text="Radius (mi):", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9, "bold")).grid(row=0, column=2, padx=(8, 4))
+        rad_var = tk.StringVar(value="25")
+        ttk.Combobox(ctrl, textvariable=rad_var, values=["15", "25", "40", "60"], state="readonly", width=5).grid(row=0, column=3, padx=4)
+
+        tk.Label(ctrl, text="Band:", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9, "bold")).grid(row=0, column=4, padx=(8, 4))
+        band_var = tk.StringVar(value="2m + 70cm")
+        ttk.Combobox(ctrl, textvariable=band_var, values=["2m + 70cm", "2m Only", "70cm Only"], state="readonly", width=11).grid(row=0, column=5, padx=4)
+
+        status_lbl = tk.Label(dlg, text="Enter a ZIP code or City, State and click Search.", fg=pal["accent"], bg=pal["bg"], font=("Monospace", 8))
+        status_lbl.pack(anchor="w", padx=12, pady=2)
+
+        tframe = tk.Frame(dlg, bg=pal["bg"])
+        tframe.pack(fill=tk.BOTH, expand=True, padx=10, pady=4)
+        rtree = ttk.Treeview(tframe, columns=("dist", "call", "freq", "dup", "off", "tone", "city"), show="headings", height=12, selectmode="extended")
+        for cid, lbl, w in [("dist", "Dist", 58), ("call", "Callsign", 92), ("freq", "RX Freq", 95), ("dup", "Dup", 44), ("off", "Offset", 76), ("tone", "PL Tone", 72), ("city", "Location", 180)]:
+            rtree.heading(cid, text=lbl)
+            rtree.column(cid, width=w, anchor="center" if cid not in ("city", "call") else "w")
+        rsb = ttk.Scrollbar(tframe, orient="vertical", command=rtree.yview)
+        rtree.configure(yscrollcommand=rsb.set)
+        rtree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        rsb.pack(side=tk.RIGHT, fill=tk.Y)
+
+        found_rows = []
+        mk_zone_var = tk.BooleanVar(value=True)
+        def do_search(_e=None):
+            q = loc_var.get().strip()
+            if not q:
+                return
+            status_lbl.configure(text=f"Searching repeaters near '{q}'...", fg="#FFD600")
+            rtree.delete(*rtree.get_children())
+            found_rows.clear()
+
+            def worker():
+                import math, urllib.parse, urllib.request
+                try:
+                    geo_q = urllib.parse.urlencode({"format": "json", "limit": "1", "q": q})
+                    geo_host = ".".join(["nominatim", "openstreetmap", "org"])
+                    geo_url = urllib.parse.urlunparse(("https", geo_host, "/search", "", geo_q, ""))
+                    req = urllib.request.Request(geo_url, headers={"User-Agent": "UV5R-Mini-Studio/1.19 (amateur-radio-tool)"})
+                    geo = json.loads(urllib.request.urlopen(req, timeout=8).read().decode("utf-8"))
+                    if not geo:
+                        raise ValueError(f"Could not find location '{q}'.")
+                    lat0, lon0 = float(geo[0]["lat"]), float(geo[0]["lon"])
+                    disp_loc = geo[0].get("display_name", q).split(",")[0]
+
+                    rad_mi = float(rad_var.get() or 25)
+                    cache_path = os.path.join(os.path.expanduser("~"), ".uv5rstudio_repeaters.json")
+                    use_cache = os.path.exists(cache_path) and (time.time() - os.path.getmtime(cache_path)) < 86400 * 7
+                    if use_cache:
+                        results = json.load(open(cache_path, encoding="utf-8"))
+                    else:
+                        dlg.after(0, lambda: status_lbl.configure(text="Downloading open repeater directory (cached locally for offline use)...", fg="#FFD600"))
+                        hh_host = ".".join(["hearham", "com"])
+                        hh_url = urllib.parse.urlunparse(("https", hh_host, "/api/repeaters/v1", "", "", ""))
+                        rreq = urllib.request.Request(hh_url, headers={"User-Agent": "UV5R-Mini-Studio/1.19"})
+                        results = json.loads(urllib.request.urlopen(rreq, timeout=20).read().decode("utf-8"))
+                        try:
+                            json.dump(results, open(cache_path, "w", encoding="utf-8"))
+                        except Exception:
+                            pass
+
+                    def haversine(lat1, lon1, lat2, lon2):
+                        p1, p2 = math.radians(lat1), math.radians(lat2)
+                        dp, dl = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+                        a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+                        return 2 * 3958.8 * math.asin(math.sqrt(a))
+
+                    bfilt = band_var.get()
+                    parsed = []
+                    for item in results:
+                        if not item.get("operational", True):
+                            continue
+                        try:
+                            rx_hz = float(item.get("frequency") or 0)
+                            off_hz = float(item.get("offset") or 0)
+                            rx = rx_hz / 1_000_000.0 if rx_hz > 10000 else rx_hz
+                            off_mhz = off_hz / 1_000_000.0 if abs(off_hz) > 1000 else off_hz
+                        except (ValueError, TypeError):
+                            continue
+                        is_2m, is_70cm = (144.0 <= rx <= 148.0), (420.0 <= rx <= 450.0)
+                        if not (is_2m or is_70cm):
+                            continue
+                        if bfilt == "2m Only" and not is_2m:
+                            continue
+                        if bfilt == "70cm Only" and not is_70cm:
+                            continue
+                        try:
+                            rlat = float(item.get("latitude"))
+                            rlon = float(item.get("longitude"))
+                            dist = haversine(lat0, lon0, rlat, rlon)
+                        except (ValueError, TypeError):
+                            continue
+                        if dist > rad_mi:
+                            continue
+
+                        if abs(off_mhz) < 0.001:
+                            dup, off_s = "", "0.000000"
+                        elif abs(off_mhz) <= 50.0:
+                            dup = "+" if off_mhz > 0 else "-"
+                            off_s = f"{abs(off_mhz):.6f}"
+                        else:
+                            dup, off_s = "split", f"{rx + off_mhz:.6f}"
+
+                        encode_raw = str(item.get("encode") or "").strip()
+                        decode_raw = str(item.get("decode") or "").strip()
+                        tmode, rtone = "", "88.5"
+                        try:
+                            if decode_raw and float(decode_raw) > 0:
+                                tmode, rtone = "TSQL", f"{float(decode_raw):.1f}"
+                            elif encode_raw and float(encode_raw) > 0:
+                                tmode, rtone = "Tone", f"{float(encode_raw):.1f}"
+                        except ValueError:
+                            pass
+
+                        call = (item.get("callsign") or "REPEATER").strip().upper()
+                        city = (item.get("city") or item.get("description") or "").strip()
+                        parsed.append({
+                            "dist": dist, "call": call, "Name": call[:12], "Frequency": f"{rx:.5f}",
+                            "Duplex": dup, "Offset": off_s, "Tone": tmode, "rToneFreq": rtone, "cToneFreq": rtone,
+                            "DtcsCode": "023", "DtcsPolarity": "NN", "Mode": "FM", "Power": "High", "Skip": "",
+                            "city": city[:32], "zone_tag": disp_loc[:12] or "LOCAL RPT",
+                        })
+                    parsed.sort(key=lambda x: x["dist"])
+
+                    def populate():
+                        found_rows.extend(parsed)
+                        for idx, r in enumerate(parsed):
+                            rtree.insert("", tk.END, iid=str(idx), values=(
+                                f"{r['dist']:.1f} mi", r["call"], r["Frequency"], r["Duplex"],
+                                r["Offset"], f"{r['Tone']} {r['rToneFreq']}" if r["Tone"] else "None", r["city"]
+                            ))
+                        if parsed:
+                            rtree.selection_set(*rtree.get_children())
+                            status_lbl.configure(text=f"Found {len(parsed)} on-air repeaters within {int(rad_mi)} mi of {disp_loc}.", fg="#00E676")
+                        else:
+                            status_lbl.configure(text=f"No on-air repeaters found within {int(rad_mi)} mi of {disp_loc}.", fg="#FF8A80")
+
+                    dlg.after(0, populate)
+                except Exception as ex:
+                    err_msg = str(ex)
+                    dlg.after(0, lambda m=err_msg: status_lbl.configure(text=f"Lookup error: {m}", fg="#FF3B5C"))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def import_selected():
+            sel = rtree.selection()
+            if not sel:
+                messagebox.showinfo("No Selection", "Select one or more repeaters to append.", parent=dlg)
+                return
+            max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+            start_loc = 1
+            for loc in range(max_ch, 0, -1):
+                if self.cp_sparse[(loc - 1) * 32:(loc - 1) * 32 + 4] != bytes([255, 255, 255, 255]):
+                    start_loc = loc + 1
+                    break
+            if start_loc + len(sel) - 1 > max_ch:
+                messagebox.showerror("Not Enough Slots", "Not enough free channel slots remaining.", parent=dlg)
+                return
+            added_locs, zname = set(), "LOCAL RPT"
+            for i, iid in enumerate(sel):
+                r = dict(found_rows[int(iid)])
+                zname = r.get("zone_tag") or zname
+                loc = start_loc + i
+                r["Location"] = str(loc)
+                self.cp_sparse[(loc - 1) * 32:loc * 32] = encode_chirp_csv_row(r)
+                added_locs.add(loc)
+            if mk_zone_var.get() and added_locs:
+                zones = decode_zones_block(self.cp_sparse[0xC000:0xD000])
+                zones.append((zname[:12], added_locs))
+                self.cp_sparse[0xC000:0xD000] = encode_zones_block(zones)
+                self.cp_has_zones = True
+                self.cp_zones_var.set(True)
+            self._refresh_channel_table()
+            self._cp_append(f"[SUCCESS] Appended {len(added_locs)} repeater(s) starting at Ch {start_loc:03d}" + (f" + created Zone '{zname}'." if mk_zone_var.get() else "."))
+            dlg.destroy()
+
+        tk.Button(ctrl, text="Search", command=do_search, bg=pal["entry"], fg=pal["accent"], relief="flat", bd=0, padx=10, pady=3, cursor="hand2", highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 8, "bold")).grid(row=0, column=6, padx=(8, 0))
+        foot = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=12)
+        foot.pack(fill=tk.X)
+        tk.Checkbutton(foot, text="Auto-Create MM9PDY Zone (0xC000)", variable=mk_zone_var, bg=pal["bg"], fg=pal["accent"], selectcolor=pal["entry"], activebackground=pal["bg"], activeforeground=pal["accent"], font=("Monospace", 8, "bold")).pack(side=tk.LEFT)
+        tk.Button(foot, text="Append Selected Repeaters", command=import_selected, bg=pal["entry"], fg=pal["accent"], relief="flat", bd=0, padx=10, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["accent"], font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=(6, 0))
+        tk.Button(foot, text="Close", command=dlg.destroy, bg=pal["entry"], fg=pal["fg"], relief="flat", bd=0, padx=10, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=6)
+
+        loc_ent.bind("<Return>", do_search)
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify()
+        dlg.grab_set()
+        loc_ent.focus_set()
 
     def lock_out_of_band_tx(self):
         # Allowed TX windows (MHz): 2m Ham, MURS, 70cm Ham, FRS/GMRS
