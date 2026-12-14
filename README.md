@@ -1,2 +1,18 @@
-# uv5rstudio
-A UI for themeing and flashing over custom firmware to the UV5R mini and Mini-5 varient Radios
+# UV-5R Mini Standalone Theme & Flash Studio
+
+A single-file Python GUI studio for customizing the 6 built-in RGB565 color themes and safely flashing firmware on **Baofeng UV-5R Mini (Hardware V1.7)** radios—including **NRFB V0.05 (Mini 5)**, **NRFB V0.04**, and **NRF V0.27**.
+
+## Features
+- **100% Standalone Single File (`uv5r_standalone.py`):** Includes built-in JieLi `.ufw` encryption/decryption, nested CRC-16 recalculation, `.patch.json` patching, emulated dry-run verification, and the serial bootloader flasher—no external `.py` dependencies required.
+- **Channel-Mode Theme Studio (Tab 1):** Edit all 6 theme slots (25 RGB565 colors each) with live 16-bit LCD preview, linked Channel-Mode palette groups, and reusable `.json` presets.
+- **Two-Stage Safe Flasher (Tab 2):** Mandatory `--port emu` dry-run verification unlocks live serial flashing only after all container, CRC, and update-mode checks pass.
+
+## Requirements
+- Python 3.8+ with `tkinter` and `pyserial` (`sudo apt install -y python3-tk python3-serial` on Ubuntu/Debian)
+- Your radio's matching stock `.ufw` (`stock-nrfb-v0.05.ufw`, `stock-nrfb-v0.04.ufw`, or `stock-nrf-v0.27.ufw`) and MM9PDY `.patch.json` file in the same directory.
+
+## Usage
+1. Run `python3 uv5r_standalone.py`
+2. Select your radio variant in the top bar, customize your themes in **Tab 1**, and click **Export & Send to Flasher ->**.
+3. Run **Step 1: Run Dry-Run Test (`--port emu`)**.
+4. Put the radio in `UPDATE...` mode (Power OFF -> Hold **PTT-A + `=`** -> Power ON), click **Refresh Ports**, and click **Step 2: Flash Radio Now**.
