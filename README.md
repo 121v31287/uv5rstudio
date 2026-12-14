@@ -65,6 +65,11 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 * **Built-In 999-Channel & Frequency Spreadsheet Editor (Tab 3):** View, add, edit, and clear channels directly inside the Studio without needing external software, with double-click channel editing, **Programmed Only** filtering, and full CHIRP `.img` / `.csv` import & export.
 * **Privacy-Safe Defaults:** Starts with a clean channel table and generic national simplex/NOAA preview channels (`146.52000` / `162.55000`).
 
+## What's New in v1.7.0 – v1.9.0
+* **One-Click Channel Starter Packs (Tab 3):** Instantly append **FRS / GMRS (22 Ch)**, **NOAA Weather (7 Ch, TX-locked)**, **MURS License-Free (5 Ch)**, or **Ham Simplex Calling (5 Ch)** frequency packs into open slots.
+* **Visual Radio Settings Editor (Tab 3):** Configure Squelch, Battery Save, VOX, Backlight Timer, Dual Watch, TOT, VFO Display Mode, Roger Beep, and Power-On Display (`0x9000`) directly in the app.
+* **MM9PDY / Open-UV5R Zone Builder (Tab 3):** Organize up to 24 named channel zones (`0xC000–0xCFFF` with `CRC-16/XMODEM`) manually or via one-click **Auto-Group Channels**.
+
 ## Disclaimer & Limitation of Liability
 **USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
 

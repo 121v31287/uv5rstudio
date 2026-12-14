@@ -1801,6 +1801,116 @@ def decode_channel_record(loc: int, rec: bytes) -> dict:
         "Skip": "" if scan else "S",
     }
 
+STARTER_PACKS = {
+    "FRS / GMRS (22 Ch)": [
+        ("FRS/GMRS 1", "462.56250", "", "FM", "High"), ("FRS/GMRS 2", "462.58750", "", "FM", "High"),
+        ("FRS/GMRS 3", "462.61250", "", "FM", "High"), ("FRS/GMRS 4", "462.63750", "", "FM", "High"),
+        ("FRS/GMRS 5", "462.66250", "", "FM", "High"), ("FRS/GMRS 6", "462.68750", "", "FM", "High"),
+        ("FRS/GMRS 7", "462.71250", "", "FM", "High"), ("FRS .5W 8", "467.56250", "", "NFM", "Low"),
+        ("FRS .5W 9", "467.58750", "", "NFM", "Low"), ("FRS .5W 10", "467.61250", "", "NFM", "Low"),
+        ("FRS .5W 11", "467.63750", "", "NFM", "Low"), ("FRS .5W 12", "467.66250", "", "NFM", "Low"),
+        ("FRS .5W 13", "467.68750", "", "NFM", "Low"), ("FRS .5W 14", "467.71250", "", "NFM", "Low"),
+        ("GMRS 15", "462.55000", "", "FM", "High"), ("GMRS 16", "462.57500", "", "FM", "High"),
+        ("GMRS 17", "462.60000", "", "FM", "High"), ("GMRS 18", "462.62500", "", "FM", "High"),
+        ("GMRS 19", "462.65000", "", "FM", "High"), ("GMRS 20", "462.67500", "", "FM", "High"),
+        ("GMRS 21", "462.70000", "", "FM", "High"), ("GMRS 22", "462.72500", "", "FM", "High"),
+    ],
+    "NOAA Weather (7 Ch)": [
+        ("NOAA WX 1", "162.55000", "off", "FM", "Low"), ("NOAA WX 2", "162.40000", "off", "FM", "Low"),
+        ("NOAA WX 3", "162.47500", "off", "FM", "Low"), ("NOAA WX 4", "162.42500", "off", "FM", "Low"),
+        ("NOAA WX 5", "162.45000", "off", "FM", "Low"), ("NOAA WX 6", "162.50000", "off", "FM", "Low"),
+        ("NOAA WX 7", "162.52500", "off", "FM", "Low"),
+    ],
+    "MURS License-Free (5 Ch)": [
+        ("MURS 1", "151.82000", "", "NFM", "Low"), ("MURS 2", "151.88000", "", "NFM", "Low"),
+        ("MURS 3", "151.94000", "", "NFM", "Low"), ("MURS 4", "154.57000", "", "FM", "Low"),
+        ("MURS 5", "154.60000", "", "FM", "Low"),
+    ],
+    "Ham Simplex Calling (5 Ch)": [
+        ("2M CALL", "146.52000", "", "FM", "High"), ("2M SIMP 2", "146.55000", "", "FM", "High"),
+        ("2M SIMP 3", "146.58000", "", "FM", "High"), ("70CM CALL", "446.00000", "", "FM", "High"),
+        ("70CM SIMP 2", "446.50000", "", "FM", "High"),
+    ],
+}
+
+def crc16_xmodem(data: bytes) -> int:
+    crc = 0
+    for b in data:
+        crc ^= (b << 8)
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if (crc & 0x8000) else ((crc << 1) & 0xFFFF)
+    return crc
+
+def parse_channel_ranges(spec: str) -> set:
+    chs = set()
+    for part in spec.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            if a.strip().isdigit() and b.strip().isdigit():
+                lo, hi = max(1, int(a.strip())), min(999, int(b.strip()))
+                for c in range(min(lo, hi), max(lo, hi) + 1):
+                    chs.add(c)
+        elif part.isdigit():
+            c = int(part)
+            if 1 <= c <= 999:
+                chs.add(c)
+    return chs
+
+def format_channel_ranges(chs: set) -> str:
+    if not chs:
+        return ""
+    nums = sorted(chs)
+    ranges = []
+    start = prev = nums[0]
+    for n in nums[1:]:
+        if n == prev + 1:
+            prev = n
+        else:
+            ranges.append(f"{start}-{prev}" if start != prev else f"{start}")
+            start = prev = n
+    ranges.append(f"{start}-{prev}" if start != prev else f"{start}")
+    return ", ".join(ranges)
+
+def decode_zones_block(zblock: bytes) -> list:
+    zones = []
+    if len(zblock) >= 0xC00 and zblock[:4] == b"MMZ1" and zblock[4] == 1:
+        cnt = min(24, zblock[5])
+        for z in range(cnt):
+            n_off = 0x200 + z * 16
+            b_off = 0x400 + z * 128
+            name = zblock[n_off:n_off + 12].split(b"\x00")[0].decode("ascii", errors="replace").strip()
+            chs = set()
+            for n in range(999):
+                if zblock[b_off + (n >> 3)] & (1 << (n & 7)):
+                    chs.add(n + 1)
+            zones.append((name, chs))
+    return zones
+
+def encode_zones_block(zones: list) -> bytes:
+    active = [(name[:12], chs) for name, chs in zones if name.strip()][:24]
+    out = bytearray(0x1000)
+    cnt = len(active)
+    out[0:4] = b"MMZ1"
+    out[4] = 1
+    out[5] = cnt
+    struct.pack_into("<H", out, 8, 999)
+    for z, (name, chs) in enumerate(active):
+        n_off = 0x200 + z * 16
+        b_off = 0x400 + z * 128
+        raw_name = name.encode("ascii", errors="ignore")[:12].ljust(12, b"\x00")
+        out[n_off:n_off + 12] = raw_name
+        valid = sorted(c for c in chs if 1 <= c <= 999)
+        struct.pack_into("<H", out, n_off + 12, len(valid))
+        for c in valid:
+            n = c - 1
+            out[b_off + (n >> 3)] |= (1 << (n & 7))
+    crc_payload = bytes(out[0:62]) + bytes(out[0x200:0x200 + cnt * 16]) + bytes(out[0x400:0x400 + cnt * 128])
+    struct.pack_into("<H", out, 62, crc16_xmodem(crc_payload))
+    return bytes(out)
+
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2368,6 +2478,11 @@ class UV5RStandaloneStudio:
         tk.Button(bar2, text="Save .IMG", command=self.save_cp_img_file, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=2)
         self.cp_csv_btn = tk.Button(bar2, text="Import CHIRP .CSV", command=self.import_chirp_csv, bg="#4527A0", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
         tk.Button(bar2, text="Export .CSV", command=self.export_chirp_csv, bg="#37474F", fg="#FFF").pack(side=tk.LEFT, padx=2)
+        self.pack_var = tk.StringVar(value="FRS / GMRS (22 Ch)")
+        ttk.Combobox(bar2, textvariable=self.pack_var, values=list(STARTER_PACKS.keys()), state="readonly", width=21).pack(side=tk.LEFT, padx=(8, 2))
+        tk.Button(bar2, text="Append Pack", command=self.load_starter_pack, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
+        tk.Button(bar2, text="Radio Settings", command=self.open_radio_settings_dialog, bg="#5D4037", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
+        tk.Button(bar2, text="Zone Builder", command=self.open_zone_builder_dialog, bg="#6A1B9A", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="Edit Selected Channel", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Clear Channel", command=self.clear_selected_channel, bg="#B71C1C", fg="#FFF").pack(side=tk.RIGHT, padx=4)
 
@@ -2410,6 +2525,161 @@ class UV5RStandaloneStudio:
                 row["Power"] if row["Frequency"] else "", row["Mode"] if row["Frequency"] else "",
                 "Skip" if row["Skip"] == "S" else ("Yes" if row["Frequency"] else "")
             ))
+
+    def load_starter_pack(self):
+        pack_name = self.pack_var.get()
+        entries = STARTER_PACKS.get(pack_name, [])
+        if not entries:
+            return
+        # Find next empty channel slot (1-based) so appending never overwrites existing channels
+        start_loc = 1
+        for loc in range(999, 0, -1):
+            if self.cp_sparse[(loc - 1) * 32:(loc - 1) * 32 + 4] != bytes([255, 255, 255, 255]):
+                start_loc = loc + 1
+                break
+        if start_loc + len(entries) - 1 > 999:
+            messagebox.showerror("Not Enough Space", "Not enough free channel slots remaining to append this pack.")
+            return
+        for idx, (name, freq, dup, mode, pwr) in enumerate(entries):
+            loc = start_loc + idx
+            row = {"Location": str(loc), "Name": name, "Frequency": freq, "Duplex": dup, "Offset": "0", "Tone": "", "Mode": mode, "Power": pwr, "Skip": ""}
+            self.cp_sparse[(loc - 1) * 32:loc * 32] = encode_chirp_csv_row(row)
+        self._refresh_channel_table()
+        self._cp_append(f"[SUCCESS] Appended '{pack_name}' ({len(entries)} channels) starting at Ch {start_loc:03d}.")
+
+    def open_radio_settings_dialog(self):
+        base = 0x9000
+        # Ensure sensible defaults if settings block is uninitialized (all 0xFF)
+        if all(b == 0xFF for b in self.cp_sparse[base:base + 36]):
+            self.cp_sparse[base:base + 36] = bytes(36)
+            self.cp_sparse[base + 0] = 3   # Squelch 3
+            self.cp_sparse[base + 1] = 1   # Save 1:1
+            self.cp_sparse[base + 3] = 2   # Backlight 10s
+            self.cp_sparse[base + 4] = 1   # Dual Watch On
+            self.cp_sparse[base + 5] = 4   # TOT 60s
+            self.cp_sparse[base + 6] = 1   # Beep On
+            self.cp_sparse[base + 13] = 2  # VFO A Name
+            self.cp_sparse[base + 14] = 2  # VFO B Name
+            self.cp_sparse[base + 20] = 1  # Tail Elim On
+            self.cp_sparse[base + 25] = 1  # FM Radio On
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Radio Settings Editor (0x9000)")
+        dlg.configure(bg="#1A1A1A")
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        specs = [
+            ("Squelch Level (0-9):", 0, [str(i) for i in range(10)]),
+            ("Battery Save:", 1, ["Off", "1:1", "1:2", "1:4"]),
+            ("VOX Sensitivity:", 2, ["Off"] + [str(i) for i in range(1, 11)]),
+            ("Backlight Timer:", 3, ["Always On", "5 sec", "10 sec", "15 sec", "20 sec", "30 sec"]),
+            ("Dual Watch (TDR):", 4, ["Off", "On"]),
+            ("Timeout Timer (TOT):", 5, ["Off", "15s", "30s", "45s", "60s", "75s", "90s", "105s", "120s", "135s", "150s", "165s", "180s"]),
+            ("Keypad Beep:", 6, ["Off", "On"]),
+            ("Voice Prompt:", 7, ["Off", "On"]),
+            ("Voice Language:", 8, ["English", "Chinese"]),
+            ("Scan Resume Mode:", 10, ["Time (TO)", "Carrier (CO)", "Search (SE)"]),
+            ("VFO A Display:", 13, ["Frequency", "Channel #", "Channel Name"]),
+            ("VFO B Display:", 14, ["Frequency", "Channel #", "Channel Name"]),
+            ("Busy Channel Lockout:", 15, ["Off", "On"]),
+            ("Auto Keypad Lock:", 16, ["Off", "On"]),
+            ("Squelch Tail Elim:", 20, ["Off", "On"]),
+            ("Roger Beep:", 23, ["Off", "On"]),
+            ("FM Broadcast Radio:", 25, ["Off", "On"]),
+            ("Power-On Display:", 28, ["Boot Logo / Picture", "Battery Voltage"]),
+            ("Bluetooth (BT Models):", 34, ["Off", "On"]),
+        ]
+
+        combos = []
+        for idx, (label, off, opts) in enumerate(specs):
+            col_pair = idx % 2
+            row_num = idx // 2
+            cur = self.cp_sparse[base + off]
+            if cur >= len(opts):
+                cur = 0
+            tk.Label(dlg, text=label, fg="#E0E0E0", bg="#1A1A1A").grid(row=row_num, column=col_pair * 2, sticky="w", padx=(14, 6), pady=5)
+            cb = ttk.Combobox(dlg, values=opts, state="readonly", width=17)
+            cb.current(cur)
+            cb.grid(row=row_num, column=col_pair * 2 + 1, padx=(0, 14), pady=5)
+            combos.append((off, cb))
+
+        def apply_settings():
+            for off, cb in combos:
+                self.cp_sparse[base + off] = cb.current()
+            self._cp_append("[SUCCESS] Updated Radio Settings (0x9000). Click '2. Write to Radio' or 'Save .IMG' to apply.")
+            dlg.destroy()
+
+        btns = tk.Frame(dlg, bg="#1A1A1A")
+        btns.grid(row=(len(specs) + 1) // 2 + 1, column=0, columnspan=4, pady=12)
+        tk.Button(btns, text="Apply Settings", command=apply_settings, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=14, pady=4).pack(side=tk.LEFT, padx=8)
+        tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=14, pady=4).pack(side=tk.LEFT, padx=8)
+
+    def open_zone_builder_dialog(self):
+        existing = decode_zones_block(self.cp_sparse[0xC000:0xD000])
+        while len(existing) < 12:
+            existing.append(("", set()))
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("MM9PDY / Open-UV5R Zone Builder (0xC000-0xCFFF)")
+        dlg.configure(bg="#1A1A1A")
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        tk.Label(dlg, text="Define up to 12 Zones (Name max 12 chars + Channel Ranges like '1-22, 30-35'):", fg="#CE93D8", bg="#1A1A1A", font=("Sans", 9, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(10, 6))
+        tk.Label(dlg, text="Zone #", fg="#999", bg="#1A1A1A").grid(row=1, column=0, padx=8)
+        tk.Label(dlg, text="Zone Name (12 chars)", fg="#999", bg="#1A1A1A").grid(row=1, column=1, padx=8)
+        tk.Label(dlg, text="Channel Numbers / Ranges", fg="#999", bg="#1A1A1A").grid(row=1, column=2, padx=8)
+
+        rows_ui = []
+        for idx in range(12):
+            zname, zchs = existing[idx]
+            tk.Label(dlg, text=f"Zone {idx+1:02d}", fg="#CCC", bg="#1A1A1A").grid(row=idx + 2, column=0, padx=10, pady=3)
+            nv = tk.StringVar(value=zname)
+            cv = tk.StringVar(value=format_channel_ranges(zchs))
+            tk.Entry(dlg, textvariable=nv, bg="#262626", fg="#FFF", width=16).grid(row=idx + 2, column=1, padx=6, pady=3)
+            tk.Entry(dlg, textvariable=cv, bg="#262626", fg="#80DEEA", width=34).grid(row=idx + 2, column=2, padx=10, pady=3)
+            rows_ui.append((nv, cv))
+
+        def auto_group():
+            groups = []
+            cur_tag, cur_set = None, set()
+            for loc in range(1, 1000):
+                row = decode_channel_record(loc, self.cp_sparse[(loc - 1) * 32:loc * 32])
+                if not row["Frequency"]:
+                    continue
+                tag = (row["Name"].split()[0] if row["Name"].strip() else "CH")[:12]
+                if tag != cur_tag:
+                    if cur_tag and cur_set:
+                        groups.append((cur_tag, cur_set))
+                    cur_tag, cur_set = tag, {loc}
+                else:
+                    cur_set.add(loc)
+            if cur_tag and cur_set:
+                groups.append((cur_tag, cur_set))
+            for idx in range(12):
+                if idx < len(groups):
+                    rows_ui[idx][0].set(groups[idx][0])
+                    rows_ui[idx][1].set(format_channel_ranges(groups[idx][1]))
+                else:
+                    rows_ui[idx][0].set("")
+                    rows_ui[idx][1].set("")
+
+        def apply_zones():
+            zlist = [(nv.get().strip(), parse_channel_ranges(cv.get())) for nv, cv in rows_ui if nv.get().strip()]
+            self.cp_sparse[0xC000:0xD000] = encode_zones_block(zlist)
+            self.cp_has_zones = True
+            self.cp_zones_var.set(True)
+            self._cp_append(f"[SUCCESS] Packed {len(zlist)} MM9PDY Zones with CRC-16/XMODEM at 0xC000.")
+            dlg.destroy()
+
+        btns = tk.Frame(dlg, bg="#1A1A1A")
+        btns.grid(row=15, column=0, columnspan=3, pady=10)
+        tk.Button(btns, text="Auto-Group Channels", command=auto_group, bg="#00838F", fg="#FFF", font=("Sans", 9, "bold"), padx=10).pack(side=tk.LEFT, padx=6)
+        tk.Button(btns, text="Save Zones", command=apply_zones, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=12).pack(side=tk.LEFT, padx=6)
+        tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=12).pack(side=tk.LEFT, padx=6)
 
     def edit_selected_channel(self):
         sel = self.ch_tree.selection()
