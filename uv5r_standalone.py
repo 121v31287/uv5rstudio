@@ -1911,6 +1911,17 @@ def encode_zones_block(zones: list) -> bytes:
     struct.pack_into("<H", out, 62, crc16_xmodem(crc_payload))
     return bytes(out)
 
+APP_SKINS = {
+    "Dark Slate": {"bg": "#121212", "panel": "#1A1A1A", "bar": "#1A1A24", "entry": "#262626", "log": "#0D0D0D", "fg": "#E0E0E0", "accent": "#80DEEA", "tab": "#00838F"},
+    "Royal Purple": {"bg": "#110B1A", "panel": "#1B1229", "bar": "#231538", "entry": "#2D1C47", "log": "#0B0712", "fg": "#F3E5F5", "accent": "#CE93D8", "tab": "#7B1FA2"},
+    "Midnight Navy": {"bg": "#0B121E", "panel": "#121D30", "bar": "#172640", "entry": "#1F3354", "log": "#070C14", "fg": "#E3F2FD", "accent": "#4FC3F7", "tab": "#1565C0"},
+    "Phosphor NVG": {"bg": "#08120A", "panel": "#0E1F12", "bar": "#132A18", "entry": "#1A3820", "log": "#040A05", "fg": "#C8E6C9", "accent": "#00E676", "tab": "#2E7D32"},
+    "Amber Ops": {"bg": "#141008", "panel": "#211A0D", "bar": "#2B2211", "entry": "#382C16", "log": "#0C0904", "fg": "#FFF8E1", "accent": "#FFB300", "tab": "#EF6C00"},
+    "Crimson Tactical": {"bg": "#170A0D", "panel": "#241014", "bar": "#30151B", "entry": "#3D1C23", "log": "#0E0507", "fg": "#FFEBEE", "accent": "#FF5252", "tab": "#C62828"},
+    "Clean Light": {"bg": "#ECEFF1", "panel": "#FFFFFF", "bar": "#CFD8DC", "entry": "#F5F7F8", "fg": "#212121", "accent": "#006064", "tab": "#0277BD"},
+}
+UI_PREF_PATH = os.path.join(os.path.expanduser("~"), ".uv5rstudio_ui.json")
+
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -1933,7 +1944,7 @@ class UV5RStandaloneStudio:
         style.theme_use("clam")
         style.configure("TNotebook", background="#121212", borderwidth=0)
         style.configure("TNotebook.Tab", background="#262626", foreground="#CCC", padding=[14, 6], font=("Sans", 10, "bold"))
-        style.map("TNotebook.Tab", background=[("selected", "#6A1B9A")], foreground=[("selected", "#FFF")])
+        style.map("TNotebook.Tab", background=[("selected", "#00838F")], foreground=[("selected", "#FFF")])
 
         vbar = tk.Frame(self.root, bg="#1A1A24", pady=6, padx=10)
         vbar.pack(fill=tk.X)
@@ -1944,6 +1955,21 @@ class UV5RStandaloneStudio:
         self.var_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_variant_change())
         self.var_info = tk.Label(vbar, text="", fg="#B0BEC5", bg="#1A1A24", font=("Sans", 9))
         self.var_info.pack(side=tk.LEFT, padx=8)
+
+        saved_skin = "Dark Slate"
+        try:
+            if os.path.exists(UI_PREF_PATH):
+                saved_skin = json.load(open(UI_PREF_PATH, encoding="utf-8")).get("skin", "Dark Slate")
+        except Exception:
+            pass
+        if saved_skin not in APP_SKINS:
+            saved_skin = "Dark Slate"
+        self.ui_skin_var = tk.StringVar(value=saved_skin)
+        skin_cb = ttk.Combobox(vbar, textvariable=self.ui_skin_var, values=list(APP_SKINS.keys()), state="readonly", width=15)
+        skin_cb.pack(side=tk.RIGHT, padx=(4, 0))
+        skin_cb.bind("<<ComboboxSelected>>", lambda _e: self.apply_app_skin(self.ui_skin_var.get(), save=True))
+        tk.Label(vbar, text="UI Skin:", fg="#80DEEA", bg="#1A1A24", font=("Sans", 9, "bold")).pack(side=tk.RIGHT)
+        self.vbar = vbar
 
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
@@ -1960,6 +1986,8 @@ class UV5RStandaloneStudio:
         self._build_flash_tab()
         self._build_codeplug_tab()
         self._build_logo_tab()
+        if self.ui_skin_var.get() != "Dark Slate":
+            self.apply_app_skin(self.ui_skin_var.get(), save=False)
         self._on_variant_change(initial=True)
         self.refresh_ports()
 
@@ -3072,6 +3100,60 @@ class UV5RStandaloneStudio:
             messagebox.showinfo("CSV Import Complete", f"Converted {count} channels into CHIRP-compatible .img:\n{os.path.basename(out_p)}\n\nClick '2. Upload / Clone Channels to Radio' to flash it.")
         except Exception as e:
             messagebox.showerror("CSV Import Error", str(e))
+
+    def apply_app_skin(self, skin_name: str, save: bool = True):
+        pal = APP_SKINS.get(skin_name)
+        if not pal:
+            return
+        style = ttk.Style()
+        style.configure("TNotebook", background=pal["bg"], borderwidth=0)
+        style.configure("TNotebook.Tab", background=pal["entry"], foreground=pal["fg"], padding=[14, 6], font=("Sans", 10, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", pal["tab"])], foreground=[("selected", "#FFFFFF")])
+        style.configure("Treeview", background=pal["panel"], fieldbackground=pal["panel"], foreground=pal["fg"], rowheight=22)
+        style.configure("Treeview.Heading", background=pal["bar"], foreground=pal["accent"], font=("Sans", 9, "bold"))
+
+        self.root.configure(bg=pal["bg"])
+        self.vbar.configure(bg=pal["bar"])
+        for w in self.vbar.winfo_children():
+            if isinstance(w, tk.Label):
+                w.configure(bg=pal["bar"], fg=pal["accent"])
+
+        skip_banners = {getattr(self, n, None) for n in ("status_banner", "cp_banner", "logo_banner")}
+        swatch_btns = set(getattr(self, "color_buttons", []))
+
+        def walk(widget):
+            if widget in skip_banners or widget in swatch_btns or widget is self.vbar:
+                return
+            try:
+                if isinstance(widget, tk.LabelFrame):
+                    widget.configure(bg=pal["panel"], fg=pal["accent"])
+                elif isinstance(widget, tk.Frame):
+                    cur_bg = widget.cget("bg")
+                    widget.configure(bg=pal["bg"] if cur_bg == "#121212" else pal["panel"])
+                elif isinstance(widget, tk.Label):
+                    parent_bg = widget.master.cget("bg")
+                    widget.configure(bg=parent_bg, fg=pal["fg"])
+                elif isinstance(widget, tk.Checkbutton):
+                    parent_bg = widget.master.cget("bg")
+                    widget.configure(bg=parent_bg, fg=pal["accent"], selectcolor=pal["entry"], activebackground=parent_bg, activeforeground=pal["accent"])
+                elif isinstance(widget, tk.Entry):
+                    widget.configure(bg=pal["entry"], fg=pal["fg"], insertbackground=pal["fg"])
+                elif isinstance(widget, tk.Text):
+                    widget.configure(bg=pal["log"], fg=pal["fg"], insertbackground=pal["fg"])
+            except Exception:
+                pass
+            for child in widget.winfo_children():
+                walk(child)
+
+        for tab in (self.tab_theme, self.tab_flash, self.tab_cp, self.tab_logo):
+            tab.configure(bg=pal["bg"])
+            walk(tab)
+
+        if save:
+            try:
+                json.dump({"skin": skin_name}, open(UI_PREF_PATH, "w", encoding="utf-8"))
+            except Exception:
+                pass
 
 if __name__ == "__main__":
     if "--flasher-cli" in sys.argv:
