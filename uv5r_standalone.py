@@ -2669,6 +2669,10 @@ class UV5RStandaloneStudio:
         self.cp_read_btn.pack(side=tk.LEFT, padx=(10, 3))
         self.cp_write_btn = tk.Button(top, text="2. Write to Radio", command=self.run_cp_restore, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=8)
         self.cp_write_btn.pack(side=tk.LEFT, padx=3)
+        self.cp_cal_btn = tk.Button(top, text="Backup 64KB (+Cal)", command=self.run_full_calibration_backup, bg="#5D4037", fg="#FFF", font=("Sans", 9, "bold"), padx=8)
+        self.cp_cal_btn.pack(side=tk.LEFT, padx=3)
+        self.cp_probe_btn = tk.Button(top, text="Probe Radio", command=self.run_cable_mode_probe, bg="#006064", fg="#FFF", font=("Sans", 9, "bold"), padx=8)
+        self.cp_probe_btn.pack(side=tk.LEFT, padx=3)
 
         self.cp_zones_var = tk.BooleanVar(value=True)
         tk.Checkbutton(top, text="Sync Zones (0xC000)", variable=self.cp_zones_var, bg="#1A1A1A", fg="#CE93D8", selectcolor="#262626").pack(side=tk.RIGHT, padx=4)
@@ -3500,6 +3504,123 @@ class UV5RStandaloneStudio:
             finally:
                 self.is_running = False
                 self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.NORMAL), self.cp_write_btn.configure(state=tk.NORMAL)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def run_full_calibration_backup(self):
+        if self.is_running:
+            return
+        port = self.port_var.get().strip()
+        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            messagebox.showerror("No Serial Port", "Connect USB cable with radio powered ON normally and click Refresh.")
+            return
+        out_p = filedialog.asksaveasfilename(
+            initialdir=STUDIO_DIR,
+            defaultextension=".bin",
+            initialfile=f"uv5r_full_64kb_cal_rescue_{time.strftime('%Y%m%d_%H%M%S')}.cal.bin",
+            filetypes=[("64KB Calibration Rescue Binary", "*.cal.bin *.bin"), ("All Files", "*.*")]
+        )
+        if not out_p:
+            return
+
+        self.cp_log.delete("1.0", tk.END)
+        self.cp_banner.configure(text=f"DUMPING FULL 64KB FLASH + CALIBRATION (0x0000-0xFFFF) FROM {port}...", bg="#4E342E", fg="#FFF")
+
+        def worker():
+            self.is_running = True
+            self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.DISABLED), self.cp_write_btn.configure(state=tk.DISABLED), self.cp_cal_btn.configure(state=tk.DISABLED)))
+            try:
+                import serial
+                full_buf = bytearray(b"\xFF" * 0x10000)
+                with serial.Serial(port, 115200, timeout=1.5) as ser:
+                    _, model = cp_handshake(ser)
+                    cp_key = detect_cp_key(ser)
+                    self.root.after(0, self._cp_append, f"Connected! Model: {model[6:10]!r} | Key: {cp_key!r}")
+                    self.root.after(0, self._cp_append, "Reading full 64KB memory map (0x0000 -> 0xFFFF including 0xF000 factory calibration)...")
+                    cp_read_range(ser, 0x0000, 0x10000, full_buf, lambda m: self.root.after(0, self._cp_append, m), cp_key)
+                    ser.write(b"E")
+                open(out_p, "wb").write(full_buf)
+                self.cp_sparse = bytearray(full_buf[:CP_SIZE])
+                self.root.after(0, self._refresh_channel_table)
+                self.root.after(0, self.root.bell)
+                self.root.after(0, self._cp_append, f"[SUCCESS] Saved 65,536-byte full rescue backup (with 0xF000 calibration) to {os.path.basename(out_p)}!")
+                self.root.after(0, lambda: self.cp_banner.configure(text="64KB CALIBRATION RESCUE BACKUP COMPLETE!", bg="#2E7D32", fg="#FFF"))
+                self.root.after(0, lambda: messagebox.showinfo("Calibration Backup Complete", f"Saved full 64KB dump (0x0000-0xFFFF) including factory RF calibration:\n\n{os.path.basename(out_p)}"))
+            except Exception as e:
+                self.root.after(0, self._cp_append, f"[ERROR] {e}")
+                self.root.after(0, lambda: self.cp_banner.configure(text="64KB BACKUP FAILED — Ensure Radio is ON Normally", bg="#B71C1C", fg="#FFF"))
+            finally:
+                self.is_running = False
+                self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.NORMAL), self.cp_write_btn.configure(state=tk.NORMAL), self.cp_cal_btn.configure(state=tk.NORMAL)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def run_cable_mode_probe(self):
+        if self.is_running:
+            return
+        port = self.port_var.get().strip()
+        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            messagebox.showwarning("No USB Cable Detected", "No USB serial port found.\n\n1. Plug the K1 USB cable into your PC.\n2. Push the 2-pin K1 plug firmly into the radio until it clicks.\n3. Click Refresh.")
+            return
+
+        self.cp_log.delete("1.0", tk.END)
+        self.cp_banner.configure(text=f"PROBING RADIO & CABLE ON {port}...", bg="#006064", fg="#FFF")
+
+        def worker():
+            self.is_running = True
+            self.root.after(0, lambda: self.cp_probe_btn.configure(state=tk.DISABLED))
+            try:
+                import serial
+                # 1. Probe 115200 baud Normal Codeplug Mode
+                self.root.after(0, self._cp_append, f"[1/2] Probing {port} at 115200 baud (Normal Power-On Mode)...")
+                try:
+                    with serial.Serial(port, 115200, timeout=0.6) as ser:
+                        ser.reset_input_buffer()
+                        ser.write(b"PROGRAMCOLORPROU")
+                        if ser.read(1) == b"\x06":
+                            ser.write(b"M")
+                            model = ser.read(15)
+                            ser.write(b"E")
+                            m_str = model[6:12].decode("latin1", errors="ignore").strip() or "UV-5R Mini"
+                            msg = f"Radio detected in NORMAL MODE ({m_str}) at 115200 baud.\n\nReady for Tab 3 (Read/Write Channels, Backup 64KB, or Tab 4 Boot Logo)."
+                            self.root.after(0, self._cp_append, f"[OK] {msg.splitlines()[0]}")
+                            self.root.after(0, lambda: self.cp_banner.configure(text=f"DETECTED: {m_str} IN NORMAL MODE — READY FOR TAB 3", bg="#2E7D32", fg="#FFF"))
+                            self.root.after(0, lambda: messagebox.showinfo("Radio Probe: Normal Mode", msg))
+                            return
+                except Exception as ex1:
+                    self.root.after(0, self._cp_append, f"  115200 probe: {ex1}")
+
+                # 2. Probe 9600 / 19200 baud Bootloader UPDATE... Mode
+                for b_rate in (9600, 19200):
+                    self.root.after(0, self._cp_append, f"[2/2] Probing {port} at {b_rate} baud (Bootloader UPDATE... Mode)...")
+                    try:
+                        with serial.Serial(port, b_rate, timeout=0.6) as ser:
+                            ser.reset_input_buffer()
+                            ser.write(frame(CMD_PING))
+                            raw = ser.read(64)
+                            if b"\xAA\x55" in raw:
+                                msg = f"Radio detected in FIRMWARE UPDATE MODE at {b_rate} baud!\n\nSwitch to Tab 2 (02 // FLASH DECK) to flash custom or stock firmware.\n(To read/write channels instead, power cycle the radio WITHOUT holding PTT-A + =.)"
+                                self.root.after(0, self._cp_append, f"[OK] Bootloader UPDATE... mode active at {b_rate} baud.")
+                                self.root.after(0, lambda: self.cp_banner.configure(text=f"DETECTED: BOOTLOADER UPDATE MODE ({b_rate} BAUD) — USE TAB 2", bg="#E65100", fg="#FFF"))
+                                self.root.after(0, lambda: messagebox.showinfo("Radio Probe: Update Mode", msg))
+                                return
+                    except Exception as ex2:
+                        self.root.after(0, self._cp_append, f"  {b_rate} probe: {ex2}")
+
+                diag = (
+                    f"USB cable found on {port}, but no radio answered at 115200, 9600, or 19200 baud.\n\n"
+                    "Checklist:\n"
+                    "• Push the 2-pin K1 connector firmly into the radio side jack until fully seated.\n"
+                    "• Ensure the radio is turned ON and volume is up slightly.\n"
+                    "• For Channels/Calibration (Tab 3): turn ON normally.\n"
+                    "• For Firmware Flashing (Tab 2): hold [PTT-A] + [=] while powering ON."
+                )
+                self.root.after(0, self._cp_append, "[WARN] Cable responds, but radio did not answer. Check K1 plug seating & radio power.")
+                self.root.after(0, lambda: self.cp_banner.configure(text="NO RADIO RESPONSE — CHECK K1 PLUG SEATING & POWER", bg="#B71C1C", fg="#FFF"))
+                self.root.after(0, lambda: messagebox.showwarning("No Radio Response", diag))
+            finally:
+                self.is_running = False
+                self.root.after(0, lambda: self.cp_probe_btn.configure(state=tk.NORMAL))
+
         threading.Thread(target=worker, daemon=True).start()
 
     def _build_logo_tab(self):
