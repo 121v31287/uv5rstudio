@@ -2303,6 +2303,7 @@ class UV5RStandaloneStudio:
             ("Codeplug Studio (pskillen)", "UV-5R Mini bootloader update protocol documentation and frame timing specifications."),
             ("Quansheng & Tidradio Modders", "Egzumer, F4HWN, IJV, and nicFW communities for UV-K5/K6 and TD-H3/H8 EEPROM & hardware documentation."),
             ("HearHam.live", "Free, open community-maintained repeater directory API powering offline-cached proximity lookups."),
+            ("Google Gemini (AI Co-Developer)", "Assisted with UI architecture, multi-radio serial protocol integration, codeplug tooling, and debugging."),
         ]
 
         for title, desc in credits:

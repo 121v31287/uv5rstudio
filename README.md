@@ -115,6 +115,7 @@ UV-5R Studio builds upon the hardware, research, open-source tooling, and firmwa
 - **Codeplug Studio (`pskillen`):** UV-5R Mini bootloader update protocol documentation and frame specifications.
 - **Quansheng & Tidradio Mod Communities (`Egzumer`, `F4HWN`, `IJV`, `nicFW`):** UV-K5/K6 and TD-H3/H8 EEPROM documentation and custom firmware inspiration.
 - **HearHam.live:** Free, open community repeater directory API.
+- **Google Gemini (AI Co-Developer):** Assisted with UI architecture, multi-radio serial protocol integration, codeplug tooling, and debugging.
 
 ## Disclaimer & Limitation of Liability
 **USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
