@@ -1397,6 +1397,14 @@ VARIANTS = {
         "chirp_rclass": "UV25",
         "chirp_model": "UV-25",
     },
+    "uvk5": {
+        "label": "Quansheng UV-K5 / K5(8) / K6",
+        "codeplug_only": True,
+        "proto": "uvk5",
+        "max_channels": 200,
+        "chirp_rclass": "UVK5",
+        "chirp_model": "UV-K5",
+    },
 }
 
 COLOR_LABELS = [
@@ -1574,6 +1582,63 @@ def unpack_to_sparse(raw: bytes) -> bytearray:
     else:
         raise ValueError(f"Unrecognized codeplug size ({len(raw)} bytes).")
     return sparse
+
+# --- Quansheng UV-K5 / K5(8) / K6 Normal-Mode Serial EEPROM Engine (38400 8N1) ---
+UVK5_XOR = bytes([
+    0x16, 0x6C, 0x14, 0xE6, 0x2E, 0x91, 0x0D, 0x40,
+    0x21, 0x35, 0xD5, 0x40, 0x13, 0x03, 0xE9, 0x80,
+])
+
+def uvk5_xor_crypt(data: bytes) -> bytes:
+    return bytes(b ^ UVK5_XOR[i & 15] for i, b in enumerate(data))
+
+def uvk5_frame(payload: bytes) -> bytes:
+    enc = uvk5_xor_crypt(payload)
+    crc = crc16_xmodem(payload)
+    enc_crc = uvk5_xor_crypt(struct.pack("<H", crc))
+    return b"\xAB\xCD" + struct.pack("<H", len(payload)) + enc + enc_crc + b"\xDC\xBA"
+
+def uvk5_recv_frame(ser) -> bytes:
+    hdr = ser.read(4)
+    if len(hdr) != 4 or hdr[:2] != b"\xAB\xCD":
+        raise IOError("Invalid Quansheng response header (ensure UV-K5 is powered ON normally).")
+    plen = struct.unpack("<H", hdr[2:4])[0]
+    body = ser.read(plen + 4)
+    if len(body) != plen + 4 or body[-2:] != b"\xDC\xBA":
+        raise IOError("Truncated Quansheng frame.")
+    return uvk5_xor_crypt(body[:plen])
+
+def uvk5_handshake(ser) -> str:
+    ser.reset_input_buffer()
+    ser.write(uvk5_frame(b"\x14\x05\x04\x00\x6A\x39\x57\x64"))
+    resp = uvk5_recv_frame(ser)
+    if len(resp) < 6 or resp[:2] != b"\x15\x05":
+        raise IOError("Quansheng UV-K5 handshake failed.")
+    return resp[4:20].split(b"\x00")[0].decode("ascii", errors="replace").strip() or "UV-K5"
+
+def uvk5_read_eeprom(ser, start: int, end: int, log_cb) -> bytearray:
+    out = bytearray(end - start)
+    for addr in range(start, end, 0x80):
+        n = min(0x80, end - addr)
+        ser.write(uvk5_frame(b"\x1B\x05\x08\x00" + struct.pack("<HBxI", addr, n, 0x6457396A)))
+        resp = uvk5_recv_frame(ser)
+        if len(resp) < 8 + n or resp[:2] != b"\x1C\x05":
+            raise IOError(f"Quansheng read error at 0x{addr:04X}")
+        out[addr - start:addr - start + n] = resp[8:8 + n]
+        if addr % 0x400 == 0:
+            log_cb(f"  UV-K5 Read 0x{addr:04X} / 0x{end:04X}...")
+    return out
+
+def uvk5_write_eeprom(ser, start: int, end: int, buf: bytes, log_cb):
+    for addr in range(start, end, 0x80):
+        n = min(0x80, end - addr)
+        chunk = buf[addr - start:addr - start + n]
+        ser.write(uvk5_frame(b"\x1D\x05" + struct.pack("<HHB3x", n + 8, addr, n) + chunk))
+        resp = uvk5_recv_frame(ser)
+        if len(resp) < 4 or resp[:2] != b"\x1E\x05":
+            raise IOError(f"Quansheng write error at 0x{addr:04X}")
+        if addr % 0x400 == 0:
+            log_cb(f"  UV-K5 Wrote 0x{addr:04X} / 0x{end:04X}...")
 
 # --- Boot Logo Studio Engine (128x128 Little-Endian RGB565, Open-UV5R-Mini "P"/"Q" Protocol) ---
 PIC_W, PIC_H = 128, 128
@@ -3822,6 +3887,29 @@ class UV5RStandaloneStudio:
             try:
                 import serial
                 buf = bytearray(b"\xFF" * CP_SIZE)
+                if VARIANTS[self.current_variant].get("proto") == "uvk5":
+                    with serial.Serial(port, 38400, timeout=1.5) as ser:
+                        fw_ver = uvk5_handshake(ser)
+                        self.root.after(0, self._cp_append, f"Connected to Quansheng UV-K5/K6! Firmware: {fw_ver}")
+                        raw_k5 = uvk5_read_eeprom(ser, 0x0000, 0x1E00, lambda m: self.root.after(0, self._cp_append, m))
+                        # Map 200 UV-K5 16-byte channel records (0x0000..0x0C7F) + 16-byte names (0x0F50..0x1BCF) into studio buffer
+                        for idx in range(200):
+                            c_raw = raw_k5[idx * 16:(idx + 1) * 16]
+                            n_raw = raw_k5[0x0F50 + idx * 16:0x0F50 + (idx + 1) * 16]
+                            rx_u32, tx_u32 = struct.unpack_from("<II", c_raw, 0)
+                            if rx_u32 == 0xFFFFFFFF or rx_u32 == 0:
+                                continue
+                            rec = bytearray(b"\x00" * 16 + b"\xFF" * 16)
+                            rec[0:4] = hz_to_lbcd(rx_u32 * 10)
+                            rec[4:8] = hz_to_lbcd(tx_u32 * 10)
+                            rec[20:32] = n_raw.split(b"\xFF")[0].split(b"\x00")[0][:12].ljust(12, b"\xFF")
+                            buf[idx * 32:(idx + 1) * 32] = rec
+                    self.cp_sparse = buf
+                    self.cp_has_zones = False
+                    self.root.after(0, self._refresh_channel_table)
+                    self.root.after(0, self._cp_append, "[SUCCESS] Quansheng UV-K5/K6 channels downloaded into editor!")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="UV-K5 CHANNELS DOWNLOADED — Edit Below or Save .CSV/.IMG!", bg="#2E7D32", fg="#FFF"))
+                    return
                 with serial.Serial(port, 115200, timeout=1.5) as ser:
                     _, model = cp_handshake(ser)
                     cp_key = detect_cp_key(ser)
@@ -3862,6 +3950,34 @@ class UV5RStandaloneStudio:
             self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.DISABLED), self.cp_write_btn.configure(state=tk.DISABLED)))
             try:
                 import serial
+                if VARIANTS[self.current_variant].get("proto") == "uvk5":
+                    with serial.Serial(port, 38400, timeout=2.0) as ser:
+                        fw_ver = uvk5_handshake(ser)
+                        self.root.after(0, self._cp_append, f"Connected to Quansheng UV-K5/K6 ({fw_ver}). Reading current EEPROM...")
+                        k5_buf = uvk5_read_eeprom(ser, 0x0000, 0x1E00, lambda _m: None)
+                        for idx in range(200):
+                            row = decode_channel_record(idx + 1, sparse[idx * 32:(idx + 1) * 32])
+                            c_off, n_off = idx * 16, 0x0F50 + idx * 16
+                            if not row["Frequency"]:
+                                k5_buf[c_off:c_off + 16] = b"\xFF" * 16
+                                k5_buf[n_off:n_off + 16] = b"\xFF" * 16
+                                k5_buf[0x0D60 + idx] = 0xFF
+                                continue
+                            rx_u32 = int(round(float(row["Frequency"]) * 100_000))
+                            off_u32 = int(round(float(row["Offset"] or 0) * 100_000))
+                            dup_flag = 1 if row["Duplex"] == "+" else (2 if row["Duplex"] == "-" else 0)
+                            pwr_flag = 2 if row["Power"] == "High" else (1 if row["Power"] == "Mid" else 0)
+                            bw_flag = 1 if row["Mode"] == "NFM" else 0
+                            flags = (pwr_flag << 2) | (bw_flag << 1)
+                            struct.pack_into("<IIBBBB4s", k5_buf, c_off, rx_u32, off_u32, 0, 0, dup_flag, flags, b"\x00\x00\x00\x00")
+                            k5_buf[n_off:n_off + 16] = row["Name"].encode("ascii", errors="ignore")[:16].ljust(16, b"\x00")
+                            k5_buf[0x0D60 + idx] = (0 if row["Frequency"].startswith("1") else 4) | (0x80 if row["Skip"] != "S" else 0)
+                        uvk5_write_eeprom(ser, 0x0000, 0x1E00, bytes(k5_buf), lambda m: self.root.after(0, self._cp_append, m))
+                    self.root.after(0, self.root.bell)
+                    self.root.after(0, self._cp_append, "[SUCCESS] CHANNELS WRITTEN TO QUANSHENG UV-K5/K6!")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="UV-K5 WRITE COMPLETE — Reboot Radio to Apply!", bg="#2E7D32", fg="#FFF"))
+                    self.root.after(0, lambda: messagebox.showinfo("Write Complete", "Quansheng UV-K5/K6 channels written! Reboot the radio to apply."))
+                    return
                 with serial.Serial(port, 115200, timeout=2.0) as ser:
                     cp_handshake(ser)
                     cp_key = detect_cp_key(ser)

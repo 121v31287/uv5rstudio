@@ -76,6 +76,9 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 ## What's New in v1.11.0
 * **Multi-Radio Channel & Codeplug Support:** Added support for **Baofeng UV-17 Pro**, **UV-21 Pro**, and **UV-25** (`1000` channels, native CHIRP `.img`/`.csv`, Starter Packs, and Radio Settings) in Tab 3, with automatic firmware-flash lockout when a non-UV-5R Mini model is selected.
 
+## What's New in v1.22.0
+- **Quansheng UV-K5 / UV-K5(8) / UV-K6 Multi-Radio Support (Tab 3):** Added native 200-channel serial EEPROM read/write (`38400` baud XOR protocol, preserving factory `0x1E00+` calibration), CHIRP `.csv`/`.img` editing, Starter Packs, and Local Repeater lookup for Quansheng UV-K5/K6 handhelds.
+
 ## What's New in v1.21.0
 - **Live Channel Search/Filter & Quick Channel Clone (`Clone Ch`) (Tab 3):** Added an instant search bar above the channel table to filter by name, frequency, tone, or mode with live programmed-channel counters, plus `Clone Ch` to duplicate selected channels into the next open slots.
 
