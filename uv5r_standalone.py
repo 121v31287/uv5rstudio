@@ -2101,27 +2101,35 @@ class UV5RStandaloneStudio:
             if step % 6 == 0:
                 self.hud_pulse.configure(text=status_txt, fg=acc)
 
-            # Animated 12-bar RF oscilloscope / carrier equalizer
+            # Animated RF oscilloscope: live sine-wave carrier during TX/RX, 12-bar equalizer when idle
             sc = self.hud_scope
             sc.configure(bg=pal["log"], highlightbackground=acc if (active or ready) else "#5C1924")
             sc.delete("all")
             import math
-            for i in range(12):
-                if active:
-                    phase = step * 0.55 + i * 0.65
-                    amp = 0.5 + 0.45 * math.sin(phase)
-                elif ready and verified:
-                    phase = step * 0.36 + i * 0.65
-                    amp = 0.38 + 0.30 * math.sin(phase)
-                elif ready:
-                    phase = step * 0.24 + i * 0.65
-                    amp = 0.25 + 0.20 * math.sin(phase)
-                else:
-                    phase = step * 0.10 + i * 0.5
-                    amp = 0.08 + 0.05 * math.sin(phase)
-                bh = max(2, int(amp * 16))
-                x0 = 3 + i * 6
-                sc.create_rectangle(x0, 18 - bh, x0 + 4, 18, fill=acc, outline="")
+            if active:
+                sc.create_line(2, 10, 74, 10, fill=pal["entry"], width=1)
+                pts = []
+                for x in range(2, 75, 3):
+                    env = math.sin(((x - 2) / 72.0) * math.pi)
+                    y = 10.0 - math.sin(step * 0.65 + x * 0.22) * (7.5 * env + 1.0)
+                    pts.extend((x, y))
+                sc.create_line(*pts, fill=pal["tab"], width=3, smooth=True)
+                sc.create_line(*pts, fill=acc, width=2, smooth=True)
+                sc.create_line(*pts, fill="#FFFFFF", width=1, smooth=True)
+            else:
+                for i in range(12):
+                    if ready and verified:
+                        phase = step * 0.36 + i * 0.65
+                        amp = 0.38 + 0.30 * math.sin(phase)
+                    elif ready:
+                        phase = step * 0.24 + i * 0.65
+                        amp = 0.25 + 0.20 * math.sin(phase)
+                    else:
+                        phase = step * 0.10 + i * 0.5
+                        amp = 0.08 + 0.05 * math.sin(phase)
+                    bh = max(2, int(amp * 16))
+                    x0 = 3 + i * 6
+                    sc.create_rectangle(x0, 18 - bh, x0 + 4, 18, fill=acc, outline="")
 
             # Full-width glowing hairline & animated scanner sweep when active
             rl = self.hud_rule
