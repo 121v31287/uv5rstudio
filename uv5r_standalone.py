@@ -3722,18 +3722,86 @@ if __name__ == "__main__":
     else:
         root = tk.Tk()
         root.withdraw()
-        accepted = messagebox.askyesno(
-            "IMPORTANT SAFETY & LIABILITY DISCLAIMER",
-            "USE AT YOUR OWN RISK\n\n"
-            "Flashing custom or modified firmware can permanently brick your radio if the wrong variant "
-            "(NRF V0.27 vs. NRFB V0.04 vs. NRFB V0.05) is selected, power is lost during flashing, or an "
-            "experimental firmware fails to boot.\n\n"
-            "This software is provided 'AS IS' with NO WARRANTY. The authors and contributors are NOT "
-            "responsible for bricked radios, hardware damage, or regulatory compliance.\n\n"
-            "Do you understand and accept these risks?",
-            icon="warning"
-        )
-        if not accepted:
+        def show_hud_disclaimer(parent) -> bool:
+            skin_name = "Dark Slate"
+            try:
+                if os.path.exists(UI_PREF_PATH):
+                    skin_name = json.load(open(UI_PREF_PATH, encoding="utf-8")).get("skin", "Dark Slate")
+            except Exception:
+                pass
+            pal = APP_SKINS.get(skin_name, APP_SKINS["Dark Slate"])
+            res = {"ok": False}
+
+            dlg = tk.Toplevel(parent)
+            dlg.withdraw()
+            dlg.title("SAFETY & LIABILITY PROTOCOL")
+            dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+            dlg.resizable(False, False)
+
+            hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14)
+            hdr.pack(fill=tk.X)
+            tk.Label(hdr, text="⚠ SAFETY & LIABILITY PROTOCOL // USE AT YOUR OWN RISK", fg="#FFD600", bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+            tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+            body = tk.Frame(dlg, bg=pal["panel"], padx=18, pady=14)
+            body.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
+
+            msg = (
+                "Flashing custom or modified firmware can permanently brick your radio if the wrong "
+                "variant (NRF V0.27 vs. NRFB V0.04 vs. NRFB V0.05) is selected, power is lost during "
+                "flashing, or an experimental firmware fails to boot.\n\n"
+                "This software is provided 'AS IS' with NO WARRANTY. The authors and contributors are "
+                "NOT responsible for bricked radios, hardware damage, or regulatory compliance.\n\n"
+                "Do you understand and accept these risks?"
+            )
+            tk.Label(body, text=msg, fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9), justify="left", wraplength=500).pack(anchor="w")
+
+            btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14)
+            btns.pack(fill=tk.X)
+
+            def accept(_e=None):
+                res["ok"] = True
+                dlg.destroy()
+
+            def decline(_e=None):
+                res["ok"] = False
+                dlg.destroy()
+
+            b_acc = tk.Button(
+                btns, text="[ I ACCEPT & CONTINUE ]", command=accept,
+                bg=pal["entry"], fg=pal["accent"], activebackground=pal["tab"], activeforeground="#FFFFFF",
+                relief="flat", bd=0, padx=12, pady=5, cursor="hand2",
+                highlightthickness=1, highlightbackground=pal["accent"], font=("Monospace", 9, "bold")
+            )
+            b_acc.pack(side=tk.RIGHT, padx=(6, 0))
+            b_acc.bind("<Enter>", lambda _e: b_acc.configure(bg=pal["tab"], fg="#FFFFFF"))
+            b_acc.bind("<Leave>", lambda _e: b_acc.configure(bg=pal["entry"], fg=pal["accent"]))
+
+            b_dec = tk.Button(
+                btns, text="[ DECLINE / EXIT ]", command=decline,
+                bg="#3A1218", fg="#FF8A80", activebackground="#B71C1C", activeforeground="#FFFFFF",
+                relief="flat", bd=0, padx=12, pady=5, cursor="hand2",
+                highlightthickness=1, highlightbackground="#FF3B5C", font=("Monospace", 9, "bold")
+            )
+            b_dec.pack(side=tk.RIGHT, padx=6)
+            b_dec.bind("<Enter>", lambda _e: b_dec.configure(bg="#B71C1C", fg="#FFFFFF"))
+            b_dec.bind("<Leave>", lambda _e: b_dec.configure(bg="#3A1218", fg="#FF8A80"))
+
+            dlg.protocol("WM_DELETE_WINDOW", decline)
+            dlg.bind("<Return>", accept)
+            dlg.bind("<Escape>", decline)
+
+            dlg.update_idletasks()
+            sw, sh = dlg.winfo_screenwidth(), dlg.winfo_screenheight()
+            w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
+            dlg.geometry(f"+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}")
+            dlg.deiconify()
+            dlg.grab_set()
+            b_acc.focus_set()
+            parent.wait_window(dlg)
+            return res["ok"]
+
+        if not show_hud_disclaimer(root):
             root.destroy()
             sys.exit(0)
         root.deiconify()
