@@ -25,3 +25,7 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 2. Select your radio variant in the top bar, customize your themes in **Tab 1**, and click **Export & Send to Flasher ->**.
 3. Run **Step 1: Run Dry-Run Test (`--port emu`)**.
 4. Put the radio in `UPDATE...` mode (Power OFF -> Hold **PTT-A + `=`** -> Power ON), click **Refresh Ports**, and click **Step 2: Flash Radio Now**.
+
+## Windows Quick Start (No Terminal Needed)
+* **Option A (Prebuilt `.exe`):** Download `UV5R_Studio.exe` from the [Releases](../../releases) page, place it in a folder with your stock `.ufw` and MM9PDY `.patch.json` files, and double-click to run.
+* **Option B (Python Launcher):** Download the repository, ensure Python 3 is installed, and double-click `Launch_UV5R_Studio.bat`.
