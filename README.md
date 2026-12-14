@@ -76,6 +76,9 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 ## What's New in v1.11.0
 * **Multi-Radio Channel & Codeplug Support:** Added support for **Baofeng UV-17 Pro**, **UV-21 Pro**, and **UV-25** (`1000` channels, native CHIRP `.img`/`.csv`, Starter Packs, and Radio Settings) in Tab 3, with automatic firmware-flash lockout when a non-UV-5R Mini model is selected.
 
+## What's New in v1.12.1
+- **Channel Editor Dialog & CHIRP CSV Import Fix (Tab 3):** Fixed a Linux/X11 window-mapping timing bug where double-clicking a frequency row could open an unpopulated channel editor dialog, added `Enter` / `Escape` keyboard shortcuts, and removed a duplicate `import_chirp_csv` override so imported CHIRP `.csv` channels load directly into the live channel table.
+
 ## What's New in v1.12.0
 * **DTMF / ANI & PTT-ID Editor (Tab 3):** Edit your Own Radio ANI ID (`0xA000`), PTT-ID mode (`Off`, `BOT`, `EOT`, `Both`), DTMF tone/gap speed, and Up/Down DTMF sequences (`0xA180–0xA19F`) right inside the Studio.
 * **Custom Application Icon (`uv5rstudio.png` / `.ico`):** Added a custom handheld radio icon across the window title bar, Linux desktop launcher (`install_linux.sh`), and Windows `UV5R_Studio.exe` executable.
