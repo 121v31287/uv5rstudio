@@ -70,6 +70,9 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 * **Visual Radio Settings Editor (Tab 3):** Configure Squelch, Battery Save, VOX, Backlight Timer, Dual Watch, TOT, VFO Display Mode, Roger Beep, and Power-On Display (`0x9000`) directly in the app.
 * **MM9PDY / Open-UV5R Zone Builder (Tab 3):** Organize up to 24 named channel zones (`0xC000–0xCFFF` with `CRC-16/XMODEM`) manually or via one-click **Auto-Group Channels**.
 
+## What's New in v1.10.0
+* **Customizable UI Skin Switcher:** Switch the Studio's own color scheme on the fly between 7 built-in themes (**Dark Slate**, **Royal Purple**, **Midnight Navy**, **Phosphor NVG**, **Amber Ops**, **Crimson Tactical**, and **Clean Light**) with automatic preference saving (`~/.uv5rstudio_ui.json`).
+
 ## Disclaimer & Limitation of Liability
 **USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
 
