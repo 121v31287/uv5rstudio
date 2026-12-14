@@ -8,6 +8,7 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 - **02 // Flash Deck:** ![Flash Studio](flash_studio.png)
 - **03 // Codeplug & Channels:** ![Codeplug Clone](codeplug_clone.png)
 - **04 // Boot Logo:** ![Boot Logo](boot_logo.png)
+- **05 // Credits & Inspiration:** ![Credits](credits.png)
 
 ## Supported Radios
 
