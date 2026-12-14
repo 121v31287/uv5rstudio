@@ -2138,6 +2138,13 @@ class UV5RStandaloneStudio:
         skin_cb.pack(side=tk.RIGHT, padx=(4, 0))
         skin_cb.bind("<<ComboboxSelected>>", lambda _e: self.apply_app_skin(self.ui_skin_var.get(), save=True))
         tk.Label(vbar, text="HUD SKIN:", fg="#8B949E", bg="#0F141D", font=("Monospace", 9, "bold")).pack(side=tk.RIGHT)
+        self.credits_btn = tk.Button(
+            vbar, text="Credits", command=self.open_credits_dialog,
+            bg="#181E2A", fg="#00E5FF", activebackground="#0097A7", activeforeground="#FFFFFF",
+            relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
+            highlightthickness=1, highlightbackground="#0097A7", font=("Monospace", 8, "bold")
+        )
+        self.credits_btn.pack(side=tk.RIGHT, padx=(0, 10))
         self.hud_pulse = tk.Label(vbar, text="◉ SYSTEM READY", fg="#00E5FF", bg="#0F141D", font=("Monospace", 9, "bold"))
         self.hud_pulse.pack(side=tk.RIGHT, padx=(8, 6))
         self.hud_scope = tk.Canvas(vbar, width=76, height=20, bg="#07090C", highlightthickness=1, highlightbackground="#0097A7")
@@ -2263,6 +2270,67 @@ class UV5RStandaloneStudio:
         except Exception:
             pass
         self.root.after(55, lambda: self._tick_hud((step + 1) % 600))
+
+    def open_credits_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("Credits & Open-Source Inspiration")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14)
+        hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ CREDITS & OPEN-SOURCE INSPIRATION", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=16, pady=12)
+        body.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
+
+        intro = (
+            "UV-5R Studio was built to unify the best hardware, open-source tools, and custom firmware "
+            "innovations created by the amateur radio community. Special thanks to:"
+        )
+        tk.Label(body, text=intro, fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9), justify="left", wraplength=560).pack(anchor="w", pady=(0, 10))
+
+        credits = [
+            ("Baofeng (Fujian Nan'an Baofeng Electronics)", "Affordable, accessible handheld transceiver hardware (UV-5R Mini, Mini-5, UV-17/21/25) that sparked an entire generation of radio hobbyists and modders."),
+            ("Open-UV5R-Mini Project", "Clean-room open-source firmware, JieLi .UFW container analysis, safe flasher engine, and boot-logo serial protocol."),
+            ("MM9PDY (baofeng-uv5rmini)", "6-slot RGB565 theme table patches, 0xC000 channel zone architecture, and stock firmware recovery patches."),
+            ("CHIRP (Dan Smith & Contributors)", "Open-source radio memory mapping, .IMG format standards, and Baofeng / Quansheng / Tidradio driver research."),
+            ("Codeplug Studio (pskillen)", "UV-5R Mini bootloader update protocol documentation and frame timing specifications."),
+            ("Quansheng & Tidradio Modders", "Egzumer, F4HWN, IJV, and nicFW communities for UV-K5/K6 and TD-H3/H8 EEPROM & hardware documentation."),
+            ("HearHam.live", "Free, open community-maintained repeater directory API powering offline-cached proximity lookups."),
+        ]
+
+        for title, desc in credits:
+            row = tk.Frame(body, bg=pal["panel"])
+            row.pack(fill=tk.X, pady=3)
+            tk.Label(row, text=f"▸ {title}:", fg=pal["accent"], bg=pal["panel"], font=("Monospace", 9, "bold"), anchor="w").pack(anchor="w")
+            tk.Label(row, text=f"  {desc}", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 8), justify="left", wraplength=545).pack(anchor="w")
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14)
+        btns.pack(fill=tk.X)
+        close_btn = tk.Button(
+            btns, text="[ CLOSE ]", command=dlg.destroy,
+            bg=pal["entry"], fg=pal["accent"], activebackground=pal["tab"], activeforeground="#FFFFFF",
+            relief="flat", bd=0, padx=12, pady=4, cursor="hand2",
+            highlightthickness=1, highlightbackground=pal["accent"], font=("Monospace", 8, "bold")
+        )
+        close_btn.pack(side=tk.RIGHT)
+        close_btn.bind("<Enter>", lambda _e: close_btn.configure(bg=pal["tab"], fg="#FFFFFF"))
+        close_btn.bind("<Leave>", lambda _e: close_btn.configure(bg=pal["entry"], fg=pal["accent"]))
+
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Return>", lambda _e: dlg.destroy())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify()
+        dlg.grab_set()
+        close_btn.focus_set()
 
     def _on_variant_change(self, initial=False):
         self.current_variant = self.variant_keys[self.var_combo.current()]

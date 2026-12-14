@@ -103,6 +103,18 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. Click **Choose Image (PNG/JPG/BMP)** to auto-resize and preview your splash screen in `128x128` RGB565.
 3. Click **Upload Logo to Radio** (or **Clear Logo** to restore a blank boot screen) and power cycle the radio.
 
+## Credits & Open-Source Inspiration
+
+UV-5R Studio builds upon the hardware, research, open-source tooling, and firmware breakthroughs created by the amateur radio community:
+
+- **Baofeng (Fujian Nan'an Baofeng Electronics):** Affordable, accessible handheld transceiver hardware (UV-5R Mini, Mini-5, UV-17/21/25) that sparked an entire generation of radio hobbyists and modders.
+- **Open-UV5R-Mini:** Clean-room open-source firmware, JieLi `.ufw` container documentation, safe cable flasher engine, and boot-logo serial protocol.
+- **MM9PDY (`baofeng-uv5rmini`):** 6-slot RGB565 theme table patches, `0xC000` zone architecture, and stock recovery patches.
+- **CHIRP (Dan Smith & Contributors):** Open-source radio memory mapping, `.img` container format, and multi-radio driver research.
+- **Codeplug Studio (`pskillen`):** UV-5R Mini bootloader update protocol documentation and frame specifications.
+- **Quansheng & Tidradio Mod Communities (`Egzumer`, `F4HWN`, `IJV`, `nicFW`):** UV-K5/K6 and TD-H3/H8 EEPROM documentation and custom firmware inspiration.
+- **HearHam.live:** Free, open community repeater directory API.
+
 ## Disclaimer & Limitation of Liability
 **USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
 
