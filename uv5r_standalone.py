@@ -1720,6 +1720,87 @@ def encode_chirp_csv_row(row: dict) -> bytes:
     rec[20:32] = name_raw
     return bytes(rec)
 
+def lbcd_to_hz(b4: bytes) -> int:
+    if b4 == bytes([255, 255, 255, 255]) or any(((x >> 4) > 9 or (x & 0x0F) > 9) for x in b4):
+        return 0
+    s = "".join(f"{(x >> 4)}{x & 0x0F}" for x in reversed(b4))
+    return int(s) * 10
+
+def decode_channel_record(loc: int, rec: bytes) -> dict:
+    empty_row = {
+        "Location": str(loc), "Name": "", "Frequency": "", "Duplex": "",
+        "Offset": "0.000000", "Tone": "", "rToneFreq": "88.5", "cToneFreq": "88.5",
+        "DtcsCode": "023", "DtcsPolarity": "NN", "Mode": "FM", "Power": "High", "Skip": ""
+    }
+    if len(rec) < 32 or rec[:4] == bytes([255, 255, 255, 255]):
+        return empty_row
+    rx_hz = lbcd_to_hz(rec[0:4])
+    if rx_hz <= 0:
+        return empty_row
+    tx_raw = rec[4:8]
+    if tx_raw == bytes([255, 255, 255, 255]):
+        duplex, off_mhz = "off", 0.0
+    else:
+        tx_hz = lbcd_to_hz(tx_raw)
+        diff = tx_hz - rx_hz
+        if diff == 0:
+            duplex, off_mhz = "", 0.0
+        elif abs(diff) <= 50_000_000:
+            duplex = "+" if diff > 0 else "-"
+            off_mhz = abs(diff) / 1_000_000.0
+        else:
+            duplex, off_mhz = "split", tx_hz / 1_000_000.0
+
+    rx_t, tx_t = struct.unpack_from("<HH", rec, 8)
+    tone_mode, rtone, ctone, dtcs, pol = "", 88.5, 88.5, 23, "NN"
+    def dec_t(val):
+        if val == 0 or val == 0xFFFF:
+            return ("none", 88.5, 23, "N")
+        if val > 0x0258:
+            return ("ctcss", val / 10.0, 23, "N")
+        if val > 0x69:
+            idx = val - 0x69 - 1
+            code = DTCS_CODES[idx] if 0 <= idx < len(DTCS_CODES) else 23
+            return ("dtcs", 88.5, code, "R")
+        idx = val - 1
+        code = DTCS_CODES[idx] if 0 <= idx < len(DTCS_CODES) else 23
+        return ("dtcs", 88.5, code, "N")
+
+    tk_tx, tv_tx, dc_tx, dp_tx = dec_t(tx_t)
+    tk_rx, tv_rx, dc_rx, dp_rx = dec_t(rx_t)
+    if tk_tx == "dtcs" or tk_rx == "dtcs":
+        tone_mode = "DTCS"
+        dtcs = dc_tx if tk_tx == "dtcs" else dc_rx
+        pol = dp_tx + dp_rx
+    elif tk_tx == "ctcss" and tk_rx == "ctcss":
+        tone_mode = "TSQL"
+        rtone = ctone = tv_rx
+    elif tk_tx == "ctcss":
+        tone_mode = "Tone"
+        rtone = tv_tx
+
+    pwr_idx = rec[14] & 0x03
+    power = ["High", "Mid", "Low"][pwr_idx] if pwr_idx < 3 else "High"
+    wide = (rec[15] >> 1) & 1
+    scan = (rec[15] >> 5) & 1
+    name = rec[20:32].split(b"\xff")[0].split(b"\x00")[0].decode("ascii", errors="replace").strip()
+
+    return {
+        "Location": str(loc),
+        "Name": name,
+        "Frequency": f"{rx_hz / 1_000_000.0:.5f}",
+        "Duplex": duplex,
+        "Offset": f"{off_mhz:.6f}",
+        "Tone": tone_mode,
+        "rToneFreq": f"{rtone:.1f}",
+        "cToneFreq": f"{ctone:.1f}",
+        "DtcsCode": f"{dtcs:03d}",
+        "DtcsPolarity": pol,
+        "Mode": "FM" if wide else "NFM",
+        "Power": power,
+        "Skip": "" if scan else "S",
+    }
+
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2258,65 +2339,217 @@ class UV5RStandaloneStudio:
             self.root.after(0, lambda: self.test_btn.configure(state=tk.NORMAL))
 
     def _build_codeplug_tab(self):
-        pad = {"padx": 10, "pady": 6}
-        self.cp_banner = tk.Label(self.tab_cp, text="NORMAL MODE (115200 BAUD) — Power radio ON normally (NOT in UPDATE... mode)", bg="#1A237E", fg="#E8EAF6", font=("Sans", 10, "bold"), pady=8)
-        self.cp_banner.pack(fill=tk.X, padx=10, pady=(10, 4))
+        self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)
+        self.cp_has_zones = False
+        self.cp_only_active_var = tk.BooleanVar(value=True)
 
-        info = tk.LabelFrame(self.tab_cp, text=" Channel & Settings Backup / Clone (Protects Calibration 0xF000+) ", fg="#80DEEA", bg="#1A1A1A", font=("Sans", 10, "bold"))
-        info.pack(fill=tk.X, **pad)
+        self.cp_banner = tk.Label(self.tab_cp, text="CHANNEL & CODEPLUG EDITOR (115200 BAUD) — Power radio ON normally (NOT in UPDATE... mode)", bg="#1A237E", fg="#E8EAF6", font=("Sans", 10, "bold"), pady=6)
+        self.cp_banner.pack(fill=tk.X, padx=10, pady=(8, 4))
 
-        row1 = tk.Frame(info, bg="#1A1A1A")
-        row1.pack(fill=tk.X, padx=8, pady=6)
-        tk.Label(row1, text="Serial Port:", fg="#CCC", bg="#1A1A1A").pack(side=tk.LEFT)
-        self.cp_port_combo = ttk.Combobox(row1, textvariable=self.port_var, width=26, state="readonly")
-        self.cp_port_combo.pack(side=tk.LEFT, padx=8)
-        tk.Button(row1, text="Refresh Ports", command=self.refresh_ports, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=4)
+        top = tk.Frame(self.tab_cp, bg="#1A1A1A", padx=8, pady=6)
+        top.pack(fill=tk.X, padx=10, pady=2)
+        tk.Label(top, text="Port:", fg="#CCC", bg="#1A1A1A").pack(side=tk.LEFT)
+        self.cp_port_combo = ttk.Combobox(top, textvariable=self.port_var, width=18, state="readonly")
+        self.cp_port_combo.pack(side=tk.LEFT, padx=4)
+        tk.Button(top, text="Refresh", command=self.refresh_ports, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=2)
+        self.cp_read_btn = tk.Button(top, text="1. Read from Radio", command=self.run_cp_backup, bg="#00838F", fg="#FFF", font=("Sans", 9, "bold"), padx=8)
+        self.cp_read_btn.pack(side=tk.LEFT, padx=(10, 3))
+        self.cp_write_btn = tk.Button(top, text="2. Write to Radio", command=self.run_cp_restore, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=8)
+        self.cp_write_btn.pack(side=tk.LEFT, padx=3)
 
         self.cp_zones_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(row1, text="Include MM9PDY Zones (0xC000-0xCFFF)", variable=self.cp_zones_var, bg="#1A1A1A", fg="#CE93D8", selectcolor="#262626").pack(side=tk.RIGHT, padx=8)
+        tk.Checkbutton(top, text="Sync Zones (0xC000)", variable=self.cp_zones_var, bg="#1A1A1A", fg="#CE93D8", selectcolor="#262626").pack(side=tk.RIGHT, padx=4)
+        tk.Checkbutton(top, text="Programmed Only", variable=self.cp_only_active_var, command=self._refresh_channel_table, bg="#1A1A1A", fg="#80DEEA", selectcolor="#262626").pack(side=tk.RIGHT, padx=6)
 
-        row2 = tk.Frame(info, bg="#1A1A1A")
-        row2.pack(fill=tk.X, padx=8, pady=6)
-        tk.Label(row2, text="Codeplug File:", fg="#CCC", bg="#1A1A1A").pack(side=tk.LEFT)
+        bar2 = tk.Frame(self.tab_cp, bg="#121212")
+        bar2.pack(fill=tk.X, padx=10, pady=4)
         self.cp_file_var = tk.StringVar(value=os.path.join(STUDIO_DIR, "uv5r_channels_backup.img"))
-        tk.Entry(row2, textvariable=self.cp_file_var, bg="#262626", fg="#FFF", width=66).pack(side=tk.LEFT, padx=8)
-        tk.Button(row2, text="Browse", command=self.pick_cp_file, bg="#333", fg="#FFF").pack(side=tk.LEFT)
+        tk.Button(bar2, text="Open .IMG", command=self.open_cp_img_file, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=2)
+        tk.Button(bar2, text="Save .IMG", command=self.save_cp_img_file, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=2)
+        self.cp_csv_btn = tk.Button(bar2, text="Import CHIRP .CSV", command=self.import_chirp_csv, bg="#4527A0", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
+        tk.Button(bar2, text="Export .CSV", command=self.export_chirp_csv, bg="#37474F", fg="#FFF").pack(side=tk.LEFT, padx=2)
+        tk.Button(bar2, text="Edit Selected Channel", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
+        tk.Button(bar2, text="Clear Channel", command=self.clear_selected_channel, bg="#B71C1C", fg="#FFF").pack(side=tk.RIGHT, padx=4)
 
-        btns = tk.Frame(self.tab_cp, bg="#121212")
-        btns.pack(fill=tk.X, padx=10, pady=6)
-        self.cp_read_btn = tk.Button(btns, text="1. Download / Backup Channels from Radio", command=self.run_cp_backup, bg="#00838F", fg="#FFF", font=("Sans", 10, "bold"), padx=12, pady=6)
-        self.cp_read_btn.pack(side=tk.LEFT, padx=4)
-        self.cp_csv_btn = tk.Button(btns, text="Import CHIRP .csv -> .img", command=self.import_chirp_csv, bg="#4527A0", fg="#FFF", font=("Sans", 10, "bold"), padx=10, pady=6)
-        self.cp_csv_btn.pack(side=tk.LEFT, padx=6)
-        self.cp_write_btn = tk.Button(btns, text="2. Upload / Clone Channels to Radio", command=self.run_cp_restore, bg="#2E7D32", fg="#FFF", font=("Sans", 10, "bold"), padx=12, pady=6)
-        self.cp_write_btn.pack(side=tk.RIGHT, padx=4)
+        tbl_frame = tk.Frame(self.tab_cp, bg="#121212")
+        tbl_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=2)
+        cols = ("ch", "name", "freq", "dup", "off", "tmode", "tone", "pwr", "mode", "scan")
+        self.ch_tree = ttk.Treeview(tbl_frame, columns=cols, show="headings", height=13)
+        headers = [("ch", "Ch", 44), ("name", "Name", 130), ("freq", "RX Freq (MHz)", 105), ("dup", "Dup", 46), ("off", "Offset", 82), ("tmode", "Tone Mode", 76), ("tone", "Tone/DCS", 78), ("pwr", "Power", 58), ("mode", "Mode", 52), ("scan", "Scan", 48)]
+        for cid, label, w in headers:
+            self.ch_tree.heading(cid, text=label)
+            self.ch_tree.column(cid, width=w, anchor="center" if cid != "name" else "w")
+        sb = ttk.Scrollbar(tbl_frame, orient="vertical", command=self.ch_tree.yview)
+        self.ch_tree.configure(yscrollcommand=sb.set)
+        self.ch_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.ch_tree.bind("<Double-1>", lambda e: self.edit_selected_channel())
 
-        self.cp_log = tk.Text(self.tab_cp, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 9), height=18, wrap=tk.WORD)
-        self.cp_log.pack(fill=tk.BOTH, expand=True, padx=10, pady=(4, 10))
+        self.cp_log = tk.Text(self.tab_cp, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 8), height=5, wrap=tk.WORD)
+        self.cp_log.pack(fill=tk.X, padx=10, pady=(4, 8))
 
-    def pick_cp_file(self):
-        p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="uv5r_channels_backup.img", filetypes=[("Codeplug Binary", "*.bin *.img")])
-        if p:
-            self.cp_file_var.set(p)
+        # Start with an empty channel table (user loads .IMG/.CSV or reads radio manually)
+        self._refresh_channel_table()
 
     def _cp_append(self, msg: str):
         self.cp_log.insert(tk.END, msg + "\n")
         self.cp_log.see(tk.END)
+
+    def _refresh_channel_table(self):
+        self.ch_tree.delete(*self.ch_tree.get_children())
+        only_active = self.cp_only_active_var.get()
+        for loc in range(1, 1000):
+            off = (loc - 1) * 32
+            row = decode_channel_record(loc, self.cp_sparse[off:off + 32])
+            if only_active and not row["Frequency"]:
+                continue
+            tone_disp = row["rToneFreq"] if row["Tone"] == "Tone" else (row["cToneFreq"] if row["Tone"] == "TSQL" else (f"D{row['DtcsCode']}{row['DtcsPolarity']}" if row["Tone"] == "DTCS" else ""))
+            self.ch_tree.insert("", tk.END, iid=str(loc), values=(
+                f"{loc:03d}", row["Name"], row["Frequency"], row["Duplex"],
+                row["Offset"] if row["Frequency"] else "", row["Tone"], tone_disp,
+                row["Power"] if row["Frequency"] else "", row["Mode"] if row["Frequency"] else "",
+                "Skip" if row["Skip"] == "S" else ("Yes" if row["Frequency"] else "")
+            ))
+
+    def edit_selected_channel(self):
+        sel = self.ch_tree.selection()
+        if not sel:
+            messagebox.showinfo("Select Channel", "Click or double-click a channel row first.")
+            return
+        loc = int(sel[0])
+        off = (loc - 1) * 32
+        row = decode_channel_record(loc, self.cp_sparse[off:off + 32])
+        dlg = tk.Toplevel(self.root)
+        dlg.title(f"Edit Channel {loc:03d}")
+        dlg.configure(bg="#1A1A1A")
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+        fields = [
+            ("Name (max 12):", tk.StringVar(value=row["Name"])),
+            ("RX Frequency (MHz):", tk.StringVar(value=row["Frequency"] or "462.56250")),
+            ("Duplex ('', '+', '-', 'split', 'off'):", tk.StringVar(value=row["Duplex"])),
+            ("Offset (MHz):", tk.StringVar(value=row["Offset"])),
+            ("Tone Mode ('', 'Tone', 'TSQL', 'DTCS'):", tk.StringVar(value=row["Tone"])),
+            ("CTCSS Tone (Hz):", tk.StringVar(value=row["rToneFreq"])),
+            ("DTCS Code (e.g. 023):", tk.StringVar(value=row["DtcsCode"])),
+            ("DTCS Polarity (NN/NR/RN/RR):", tk.StringVar(value=row["DtcsPolarity"])),
+            ("Power (High / Mid / Low):", tk.StringVar(value=row["Power"])),
+            ("Bandwidth (FM / NFM):", tk.StringVar(value=row["Mode"])),
+            ("Skip Scan ('' or 'S'):", tk.StringVar(value=row["Skip"])),
+        ]
+        vmap = {}
+        for idx, (lbl, var) in enumerate(fields):
+            tk.Label(dlg, text=lbl, fg="#E0E0E0", bg="#1A1A1A").grid(row=idx, column=0, sticky="w", padx=12, pady=4)
+            tk.Entry(dlg, textvariable=var, bg="#262626", fg="#FFF", width=22).grid(row=idx, column=1, padx=12, pady=4)
+            vmap[lbl] = var
+        def save_ch():
+            try:
+                updated = {
+                    "Location": str(loc), "Name": vmap["Name (max 12):"].get().strip(),
+                    "Frequency": vmap["RX Frequency (MHz):"].get().strip(), "Duplex": vmap["Duplex ('', '+', '-', 'split', 'off'):"].get().strip(),
+                    "Offset": vmap["Offset (MHz):"].get().strip() or "0", "Tone": vmap["Tone Mode ('', 'Tone', 'TSQL', 'DTCS'):"].get().strip(),
+                    "rToneFreq": vmap["CTCSS Tone (Hz):"].get().strip() or "88.5", "cToneFreq": vmap["CTCSS Tone (Hz):"].get().strip() or "88.5",
+                    "DtcsCode": vmap["DTCS Code (e.g. 023):"].get().strip() or "23", "DtcsPolarity": vmap["DTCS Polarity (NN/NR/RN/RR):"].get().strip() or "NN",
+                    "Power": vmap["Power (High / Mid / Low):"].get().strip() or "High", "Mode": vmap["Bandwidth (FM / NFM):"].get().strip() or "FM",
+                    "Skip": vmap["Skip Scan ('' or 'S'):"].get().strip(),
+                }
+                self.cp_sparse[off:off + 32] = encode_chirp_csv_row(updated)
+                self._refresh_channel_table()
+                self._cp_append(f"Updated Channel {loc:03d}: {updated['Frequency']} MHz ({updated['Name']})")
+                dlg.destroy()
+            except Exception as e:
+                messagebox.showerror("Invalid Channel Data", str(e), parent=dlg)
+        btns = tk.Frame(dlg, bg="#1A1A1A")
+        btns.grid(row=len(fields), column=0, columnspan=2, pady=10)
+        tk.Button(btns, text="Save Channel", command=save_ch, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=12).pack(side=tk.LEFT, padx=6)
+        tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=12).pack(side=tk.LEFT, padx=6)
+
+    def clear_selected_channel(self):
+        sel = self.ch_tree.selection()
+        if not sel:
+            return
+        loc = int(sel[0])
+        self.cp_sparse[(loc - 1) * 32:loc * 32] = b"\xFF" * 32
+        self._refresh_channel_table()
+        self._cp_append(f"Cleared Channel {loc:03d}.")
+
+    def open_cp_img_file(self):
+        p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("CHIRP Image / Binary", "*.img *.bin"), ("All Files", "*.*")])
+        if not p:
+            return
+        try:
+            self.cp_sparse = unpack_to_sparse(open(p, "rb").read())
+            z_side = os.path.splitext(p)[0] + ".zones.bin"
+            if os.path.exists(z_side) and os.path.getsize(z_side) == 0x1000:
+                self.cp_sparse[0xC000:0xD000] = open(z_side, "rb").read()
+                self.cp_has_zones = True
+            self.cp_file_var.set(p)
+            self._refresh_channel_table()
+            self._cp_append(f"Loaded {os.path.basename(p)}.")
+        except Exception as e:
+            messagebox.showerror("Open Failed", str(e))
+
+    def save_cp_img_file(self):
+        p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".img", initialfile="uv5r_channels_edited.img", filetypes=[("CHIRP Image", "*.img"), ("Raw Binary", "*.bin")])
+        if not p:
+            return
+        if p.lower().endswith(".img"):
+            open(p, "wb").write(pack_chirp_img(self.cp_sparse))
+            if self.cp_zones_var.get():
+                open(os.path.splitext(p)[0] + ".zones.bin", "wb").write(self.cp_sparse[0xC000:0xD000])
+        else:
+            open(p, "wb").write(self.cp_sparse)
+        self.cp_file_var.set(p)
+        self._cp_append(f"Saved {os.path.basename(p)}.")
+
+    def export_chirp_csv(self):
+        p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".csv", initialfile="uv5r_channels.csv", filetypes=[("CHIRP CSV", "*.csv")])
+        if not p:
+            return
+        cols = ["Location", "Name", "Frequency", "Duplex", "Offset", "Tone", "rToneFreq", "cToneFreq", "DtcsCode", "DtcsPolarity", "Mode", "Power", "Skip"]
+        count = 0
+        with open(p, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=cols)
+            w.writeheader()
+            for loc in range(1, 1000):
+                row = decode_channel_record(loc, self.cp_sparse[(loc - 1) * 32:loc * 32])
+                if row["Frequency"]:
+                    w.writerow(row)
+                    count += 1
+        self._cp_append(f"Exported {count} channels to {os.path.basename(p)}.")
+        messagebox.showinfo("CSV Export Complete", f"Exported {count} channels to {os.path.basename(p)}.")
+
+    def import_chirp_csv(self):
+        csv_p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select CHIRP CSV File", filetypes=[("CHIRP CSV", "*.csv"), ("All Files", "*.*")])
+        if not csv_p:
+            return
+        count = 0
+        try:
+            with open(csv_p, newline="", encoding="utf-8-sig") as f:
+                for row in csv.DictReader(f):
+                    loc_s = (row.get("Location") or "").strip()
+                    if loc_s.isdigit() and 1 <= int(loc_s) <= 999:
+                        loc = int(loc_s)
+                        rec = encode_chirp_csv_row(row)
+                        self.cp_sparse[(loc - 1) * 32:loc * 32] = rec
+                        if rec != b"\xFF" * 32:
+                            count += 1
+            self._refresh_channel_table()
+            self._cp_append(f"[SUCCESS] Imported {count} channels from {os.path.basename(csv_p)}.")
+            messagebox.showinfo("CSV Import Complete", f"Loaded {count} channels into the table.")
+        except Exception as e:
+            messagebox.showerror("CSV Import Error", str(e))
 
     def run_cp_backup(self):
         if self.is_running:
             return
         port = self.port_var.get().strip()
         if not (port.startswith("/dev/") or port.upper().startswith("COM")):
-            messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh Ports.")
+            messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh.")
             return
-        out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="uv5r_channels_backup.img", filetypes=[("Codeplug Binary", "*.bin *.img")])
-        if not out_p:
-            return
-        self.cp_file_var.set(out_p)
         self.cp_log.delete("1.0", tk.END)
         self.cp_banner.configure(text=f"READING CHANNELS FROM {port} (115200 BAUD)...", bg="#006064", fg="#FFF")
-
         def worker():
             self.is_running = True
             self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.DISABLED), self.cp_write_btn.configure(state=tk.DISABLED)))
@@ -2324,37 +2557,26 @@ class UV5RStandaloneStudio:
                 import serial
                 buf = bytearray(b"\xFF" * CP_SIZE)
                 with serial.Serial(port, 115200, timeout=1.5) as ser:
-                    self.root.after(0, self._cp_append, f"Connecting to {port} at 115200 baud...")
                     _, model = cp_handshake(ser)
                     cp_key = detect_cp_key(ser)
-                    self.root.after(0, self._cp_append, f"Connected! Model: {model[6:10]!r} | Cipher Key: {cp_key!r}")
+                    self.root.after(0, self._cp_append, f"Connected! Model: {model[6:10]!r} | Key: {cp_key!r}")
                     cp_read_range(ser, 0x0000, 0x8040, buf, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     cp_read_range(ser, 0x9000, 0x9040, buf, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     cp_read_range(ser, 0xA000, 0xA1C0, buf, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     if self.cp_zones_var.get():
                         cp_read_range(ser, 0xC000, 0xD000, buf, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     ser.write(b"E")
-                if out_p.lower().endswith(".img"):
-                    img_bytes = pack_chirp_img(buf)
-                    open(out_p, "wb").write(img_bytes)
-                    msg = f"\n[SUCCESS] Saved CHIRP-compatible .img ({len(img_bytes)} bytes) to {os.path.basename(out_p)}"
-                    if self.cp_zones_var.get():
-                        z_path = os.path.splitext(out_p)[0] + ".zones.bin"
-                        open(z_path, "wb").write(buf[0xC000:0xD000])
-                        msg += f"\n[SUCCESS] Saved MM9PDY Zones sidecar to {os.path.basename(z_path)}"
-                    self.root.after(0, self._cp_append, msg)
-                else:
-                    open(out_p, "wb").write(buf)
-                    self.root.after(0, self._cp_append, f"\n[SUCCESS] Saved raw {len(buf)} bytes to {os.path.basename(out_p)}")
-                self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL BACKUP COMPLETE!", bg="#2E7D32", fg="#FFF"))
-                self.root.after(0, lambda: messagebox.showinfo("Backup Complete", f"Channels saved to {os.path.basename(out_p)}"))
+                self.cp_sparse = buf
+                self.cp_has_zones = self.cp_zones_var.get()
+                self.root.after(0, self._refresh_channel_table)
+                self.root.after(0, self._cp_append, "[SUCCESS] Channels loaded into editor! Click 'Save .IMG' to keep a backup.")
+                self.root.after(0, lambda: self.cp_banner.configure(text="CHANNELS DOWNLOADED — Edit Below or Click Save .IMG!", bg="#2E7D32", fg="#FFF"))
             except Exception as e:
-                self.root.after(0, self._cp_append, f"\n[ERROR] {e}")
+                self.root.after(0, self._cp_append, f"[ERROR] {e}")
                 self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL READ FAILED — Ensure Radio is ON Normally", bg="#B71C1C", fg="#FFF"))
             finally:
                 self.is_running = False
                 self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.NORMAL), self.cp_write_btn.configure(state=tk.NORMAL)))
-
         threading.Thread(target=worker, daemon=True).start()
 
     def run_cp_restore(self):
@@ -2362,56 +2584,37 @@ class UV5RStandaloneStudio:
             return
         port = self.port_var.get().strip()
         if not (port.startswith("/dev/") or port.upper().startswith("COM")):
-            messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh Ports.")
+            messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh.")
             return
-        in_p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select Codeplug Backup (.bin / .img)", filetypes=[("Codeplug Binary", "*.bin *.img"), ("All Files", "*.*")])
-        if not in_p:
-            return
-        self.cp_file_var.set(in_p)
-        try:
-            sparse = unpack_to_sparse(open(in_p, "rb").read())
-            z_sidecar = os.path.splitext(in_p)[0] + ".zones.bin"
-            has_zones = False
-            if os.path.exists(z_sidecar) and os.path.getsize(z_sidecar) == 0x1000:
-                sparse[0xC000:0xD000] = open(z_sidecar, "rb").read()
-                has_zones = True
-            elif len(open(in_p, "rb").read()) >= 0xD000:
-                has_zones = True
-        except Exception as e:
-            messagebox.showerror("Invalid Codeplug", str(e))
-            return
-        if not messagebox.askyesno("Confirm Channel Clone", f"Upload channels & settings from {os.path.basename(in_p)} to {port}?\n\nEnsure radio is ON in normal mode. Calibration (0xF000+) is untouched."):
+        if not messagebox.askyesno("Confirm Write to Radio", f"Write current channels & settings to radio on {port}?\n\nCalibration (0xF000+) is never touched."):
             return
         self.cp_log.delete("1.0", tk.END)
         self.cp_banner.configure(text=f"WRITING CHANNELS TO {port} — DO NOT UNPLUG...", bg="#E65100", fg="#FFF")
-
+        sparse = bytes(self.cp_sparse)
         def worker():
             self.is_running = True
             self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.DISABLED), self.cp_write_btn.configure(state=tk.DISABLED)))
             try:
                 import serial
                 with serial.Serial(port, 115200, timeout=2.0) as ser:
-                    self.root.after(0, self._cp_append, f"Connecting to {port} at 115200 baud...")
                     cp_handshake(ser)
                     cp_key = detect_cp_key(ser)
-                    self.root.after(0, self._cp_append, f"Detected Cipher Key: {cp_key!r}")
                     cp_write_range(ser, 0x0000, 0x8040, sparse, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     cp_write_range(ser, 0x9000, 0x9040, sparse, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     cp_write_range(ser, 0xA000, 0xA1C0, sparse, lambda m: self.root.after(0, self._cp_append, m), cp_key)
-                    if self.cp_zones_var.get() and has_zones:
+                    if self.cp_zones_var.get() and self.cp_has_zones:
                         cp_write_range(ser, 0xC000, 0xD000, sparse, lambda m: self.root.after(0, self._cp_append, m), cp_key)
                     ser.write(b"E")
                 self.root.after(0, self.root.bell)
-                self.root.after(0, self._cp_append, "\n[SUCCESS] CHANNELS & SETTINGS UPLOADED!")
-                self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL UPLOAD COMPLETE — Reboot Radio to Apply!", bg="#2E7D32", fg="#FFF"))
-                self.root.after(0, lambda: messagebox.showinfo("Upload Complete", "Channels uploaded! Power cycle the radio to apply."))
+                self.root.after(0, self._cp_append, "[SUCCESS] CHANNELS & SETTINGS WRITTEN TO RADIO!")
+                self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL WRITE COMPLETE — Reboot Radio to Apply!", bg="#2E7D32", fg="#FFF"))
+                self.root.after(0, lambda: messagebox.showinfo("Write Complete", "Channels written! Power cycle the radio to apply."))
             except Exception as e:
-                self.root.after(0, self._cp_append, f"\n[ERROR] {e}")
+                self.root.after(0, self._cp_append, f"[ERROR] {e}")
                 self.root.after(0, lambda: self.cp_banner.configure(text="CHANNEL WRITE FAILED — Check Cable & Normal Mode", bg="#B71C1C", fg="#FFF"))
             finally:
                 self.is_running = False
                 self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.NORMAL), self.cp_write_btn.configure(state=tk.NORMAL)))
-
         threading.Thread(target=worker, daemon=True).start()
 
     def _build_logo_tab(self):
