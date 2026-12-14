@@ -2,8 +2,8 @@
 *.img
 *.bin
 *.patch.json
-!patches/*.patch.json
 *.json
+!patches/*.patch.json
 __pycache__/
 build/
 dist/
