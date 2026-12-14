@@ -1428,6 +1428,8 @@ def decrypt_app_area(ufw_bytes: bytes):
     return app_dec, rec0, f_off, f_len, pad
 
 def find_theme_table_rel_offset(app_dec: bytearray, stock_path: str, fallback_ufw_off):
+    if fallback_ufw_off:
+        return fallback_ufw_off - UFW_APP_OFF
     if os.path.exists(stock_path):
         s_dec, _, _, _, _ = decrypt_app_area(open(stock_path, "rb").read())
         if fallback_ufw_off and (fallback_ufw_off - UFW_APP_OFF + 300) <= len(s_dec):
