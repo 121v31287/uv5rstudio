@@ -2695,11 +2695,23 @@ class UV5RStandaloneStudio:
         tk.Button(bar2, text="Local Repeaters", command=self.open_repeater_lookup_dialog, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="Compact & Sort", command=self.open_compact_sort_dialog, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="Edit Selected", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
+        tk.Button(bar2, text="Clone Ch", command=self.clone_selected_channels, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Bulk Edit", command=self.bulk_edit_channels, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Find Dupes", command=self.find_duplicate_channels, bg="#E65100", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="▼", command=lambda: self.move_selected_channel(1), bg="#37474F", fg="#FFF", width=2).pack(side=tk.RIGHT, padx=1)
         tk.Button(bar2, text="▲", command=lambda: self.move_selected_channel(-1), bg="#37474F", fg="#FFF", width=2).pack(side=tk.RIGHT, padx=1)
         tk.Button(bar2, text="Clear", command=self.clear_selected_channel, bg="#B71C1C", fg="#FFF").pack(side=tk.RIGHT, padx=3)
+
+        filter_bar = tk.Frame(self.tab_cp, bg="#121212")
+        filter_bar.pack(fill=tk.X, padx=10, pady=(2, 2))
+        tk.Label(filter_bar, text="Filter:", fg="#80DEEA", bg="#121212", font=("Monospace", 8, "bold")).pack(side=tk.LEFT, padx=(0, 4))
+        self.cp_search_var = tk.StringVar()
+        self.cp_search_var.trace_add("write", lambda *_a: self._refresh_channel_table())
+        search_ent = tk.Entry(filter_bar, textvariable=self.cp_search_var, bg="#181E2A", fg="#E6EDF3", insertbackground="#00E5FF", width=26, font=("Monospace", 8))
+        search_ent.pack(side=tk.LEFT, padx=2)
+        tk.Button(filter_bar, text="✕", command=lambda: self.cp_search_var.set(""), bg="#181E2A", fg="#80DEEA", width=2).pack(side=tk.LEFT, padx=2)
+        self.cp_count_lbl = tk.Label(filter_bar, text="", fg="#8B949E", bg="#121212", font=("Monospace", 8))
+        self.cp_count_lbl.pack(side=tk.RIGHT, padx=4)
 
         tbl_frame = tk.Frame(self.tab_cp, bg="#121212")
         tbl_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=2)
@@ -2730,18 +2742,30 @@ class UV5RStandaloneStudio:
     def _refresh_channel_table(self):
         self.ch_tree.delete(*self.ch_tree.get_children())
         only_active = self.cp_only_active_var.get()
-        for loc in range(1, VARIANTS[self.current_variant].get('max_channels', 999) + 1):
+        q = getattr(self, "cp_search_var", tk.StringVar()).get().strip().lower()
+        max_ch = VARIANTS[self.current_variant].get('max_channels', 999)
+        total_prog, shown = 0, 0
+        for loc in range(1, max_ch + 1):
             off = (loc - 1) * 32
             row = decode_channel_record(loc, self.cp_sparse[off:off + 32])
+            if row["Frequency"]:
+                total_prog += 1
             if only_active and not row["Frequency"]:
                 continue
             tone_disp = row["rToneFreq"] if row["Tone"] == "Tone" else (row["cToneFreq"] if row["Tone"] == "TSQL" else (f"D{row['DtcsCode']}{row['DtcsPolarity']}" if row["Tone"] == "DTCS" else ""))
+            if q:
+                hay = f"{loc:03d} {row['Name']} {row['Frequency']} {row['Duplex']} {row['Tone']} {tone_disp} {row['Mode']} {row['Power']}".lower()
+                if q not in hay:
+                    continue
             self.ch_tree.insert("", tk.END, iid=str(loc), values=(
                 f"{loc:03d}", row["Name"], row["Frequency"], row["Duplex"],
                 row["Offset"] if row["Frequency"] else "", row["Tone"], tone_disp,
                 row["Power"] if row["Frequency"] else "", row["Mode"] if row["Frequency"] else "",
                 "Skip" if row["Skip"] == "S" else ("Yes" if row["Frequency"] else "")
             ))
+            shown += 1
+        if hasattr(self, "cp_count_lbl"):
+            self.cp_count_lbl.configure(text=f"Showing {shown} | Programmed: {total_prog}/{max_ch}")
 
     def load_starter_pack(self):
         pack_name = self.pack_var.get()
@@ -3556,6 +3580,44 @@ class UV5RStandaloneStudio:
             self.cp_sparse[off:off + 32] = encode_chirp_csv_row(row)
         self._refresh_channel_table()
         self._cp_append(f"[SUCCESS] Set Duplex='off' (TX Locked) on {len(candidates)} out-of-band channel(s).")
+
+    def clone_selected_channels(self):
+        sel = self.ch_tree.selection()
+        if not sel:
+            messagebox.showinfo("Clone Channel", "Select one or more channels to clone into the next open slots.")
+            return
+        max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+        records = []
+        for item in sel:
+            loc = int(item)
+            raw = bytes(self.cp_sparse[(loc - 1) * 32:loc * 32])
+            if raw[:4] != bytes([255, 255, 255, 255]):
+                records.append(raw)
+        if not records:
+            messagebox.showinfo("Blank Selection", "Selected channel slot(s) are empty.")
+            return
+
+        free_slots = [
+            loc for loc in range(1, max_ch + 1)
+            if self.cp_sparse[(loc - 1) * 32:(loc - 1) * 32 + 4] == bytes([255, 255, 255, 255])
+        ]
+        if len(free_slots) < len(records):
+            messagebox.showerror("Not Enough Space", f"Need {len(records)} free channel slot(s), only {len(free_slots)} available.")
+            return
+
+        new_locs = []
+        for raw, dst_loc in zip(records, free_slots):
+            self.cp_sparse[(dst_loc - 1) * 32:dst_loc * 32] = raw
+            new_locs.append(str(dst_loc))
+
+        self._refresh_channel_table()
+        self.ch_tree.selection_remove(*self.ch_tree.selection())
+        for lid in new_locs:
+            if self.ch_tree.exists(lid):
+                self.ch_tree.selection_add(lid)
+        if new_locs and self.ch_tree.exists(new_locs[-1]):
+            self.ch_tree.see(new_locs[-1])
+        self._cp_append(f"[SUCCESS] Cloned {len(records)} channel(s) into Ch {', '.join(f'{int(x):03d}' for x in new_locs)}.")
 
     def clear_selected_channel(self):
         sel = self.ch_tree.selection()
