@@ -1405,6 +1405,22 @@ VARIANTS = {
         "chirp_rclass": "UVK5",
         "chirp_model": "UV-K5",
     },
+    "tdh3": {
+        "label": "Tidradio TD-H3 (USB-C)",
+        "codeplug_only": True,
+        "proto": "tidradio",
+        "max_channels": 199,
+        "chirp_rclass": "TDH3",
+        "chirp_model": "TD-H3",
+    },
+    "tdh8": {
+        "label": "Tidradio TD-H8 (USB-C)",
+        "codeplug_only": True,
+        "proto": "tidradio",
+        "max_channels": 199,
+        "chirp_rclass": "TDH8",
+        "chirp_model": "TD-H8",
+    },
 }
 
 COLOR_LABELS = [
@@ -1639,6 +1655,43 @@ def uvk5_write_eeprom(ser, start: int, end: int, buf: bytes, log_cb):
             raise IOError(f"Quansheng write error at 0x{addr:04X}")
         if addr % 0x400 == 0:
             log_cb(f"  UV-K5 Wrote 0x{addr:04X} / 0x{end:04X}...")
+
+# --- Tidradio TD-H3 / TD-H8 USB-C Serial Codeplug Engine (38400 8N1) ---
+def td_handshake(ser) -> str:
+    ser.reset_input_buffer()
+    ser.write(b"PROGRAM")
+    if ser.read(1) != b"\x06":
+        raise IOError("Tidradio handshake failed. Connect USB-C cable with radio powered ON.")
+    ser.write(b"\x02")
+    ident = ser.read(8)
+    ser.write(b"\x06")
+    if ser.read(1) != b"\x06":
+        raise IOError("Tidradio ACK failed after ident.")
+    return ident.split(b"\x00")[0].split(b"\xff")[0].decode("ascii", errors="replace").strip() or "TD-H3/H8"
+
+def td_read_blocks(ser, start: int, end: int, log_cb) -> bytearray:
+    out = bytearray(end - start)
+    for addr in range(start, end, 0x20):
+        ser.write(b"R" + struct.pack(">HB", addr, 0x20))
+        hdr = ser.read(4)
+        data = ser.read(0x20)
+        if len(hdr) != 4 or hdr[0:1] != b"W" or len(data) != 0x20:
+            raise IOError(f"Tidradio read error at 0x{addr:04X}")
+        out[addr - start:addr - start + 0x20] = data
+        if addr % 0x400 == 0:
+            log_cb(f"  Tidradio Read 0x{addr:04X} / 0x{end:04X}...")
+    ser.write(b"E")
+    return out
+
+def td_write_blocks(ser, start: int, end: int, buf: bytes, log_cb):
+    for addr in range(start, end, 0x20):
+        chunk = buf[addr - start:addr - start + 0x20]
+        ser.write(b"W" + struct.pack(">HB", addr, 0x20) + chunk)
+        if ser.read(1) != b"\x06":
+            raise IOError(f"Tidradio write NAK at 0x{addr:04X}")
+        if addr % 0x400 == 0:
+            log_cb(f"  Tidradio Wrote 0x{addr:04X} / 0x{end:04X}...")
+    ser.write(b"E")
 
 # --- Boot Logo Studio Engine (128x128 Little-Endian RGB565, Open-UV5R-Mini "P"/"Q" Protocol) ---
 PIC_W, PIC_H = 128, 128
@@ -3887,6 +3940,29 @@ class UV5RStandaloneStudio:
             try:
                 import serial
                 buf = bytearray(b"\xFF" * CP_SIZE)
+                if VARIANTS[self.current_variant].get("proto") == "tidradio":
+                    with serial.Serial(port, 38400, timeout=1.5) as ser:
+                        ident = td_handshake(ser)
+                        self.root.after(0, self._cp_append, f"Connected to Tidradio ({ident}) over USB-C!")
+                        raw_td = td_read_blocks(ser, 0x0000, 0x1E00, lambda m: self.root.after(0, self._cp_append, m))
+                        for idx in range(199):
+                            c_raw = raw_td[idx * 16:(idx + 1) * 16]
+                            n_raw = raw_td[0x0D00 + idx * 16:0x0D00 + (idx + 1) * 16]
+                            if c_raw[:4] == b"\xFF\xFF\xFF\xFF" or c_raw[:4] == b"\x00\x00\x00\x00":
+                                continue
+                            rec = bytearray(b"\x00" * 16 + b"\xFF" * 16)
+                            rec[0:8] = c_raw[0:8]
+                            rec[8:12] = c_raw[8:12]
+                            rec[14] = c_raw[12] & 0x03
+                            rec[15] = ((c_raw[13] & 0x01) << 1) | ((0 if (c_raw[13] & 0x04) else 1) << 5)
+                            rec[20:32] = n_raw.split(b"\xFF")[0].split(b"\x00")[0][:12].ljust(12, b"\xFF")
+                            buf[idx * 32:(idx + 1) * 32] = rec
+                    self.cp_sparse = buf
+                    self.cp_has_zones = False
+                    self.root.after(0, self._refresh_channel_table)
+                    self.root.after(0, self._cp_append, "[SUCCESS] Tidradio TD-H3/H8 channels downloaded into editor!")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="TIDRADIO CHANNELS DOWNLOADED — Edit Below or Save .CSV/.IMG!", bg="#2E7D32", fg="#FFF"))
+                    return
                 if VARIANTS[self.current_variant].get("proto") == "uvk5":
                     with serial.Serial(port, 38400, timeout=1.5) as ser:
                         fw_ver = uvk5_handshake(ser)
@@ -3950,6 +4026,35 @@ class UV5RStandaloneStudio:
             self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.DISABLED), self.cp_write_btn.configure(state=tk.DISABLED)))
             try:
                 import serial
+                if VARIANTS[self.current_variant].get("proto") == "tidradio":
+                    with serial.Serial(port, 38400, timeout=2.0) as ser:
+                        ident = td_handshake(ser)
+                        self.root.after(0, self._cp_append, f"Connected to Tidradio ({ident}). Reading current EEPROM...")
+                        td_buf = td_read_blocks(ser, 0x0000, 0x1E00, lambda _m: None)
+                        td_handshake(ser)
+                        for idx in range(199):
+                            s_rec = sparse[idx * 32:(idx + 1) * 32]
+                            c_off, n_off = idx * 16, 0x0D00 + idx * 16
+                            if s_rec[:4] == b"\xFF\xFF\xFF\xFF":
+                                td_buf[c_off:c_off + 16] = b"\xFF" * 16
+                                td_buf[n_off:n_off + 16] = b"\xFF" * 16
+                                continue
+                            c_new = bytearray(b"\x00" * 16)
+                            c_new[0:8] = s_rec[0:8]
+                            c_new[8:12] = s_rec[8:12]
+                            c_new[12] = s_rec[14] & 0x03
+                            wide = (s_rec[15] >> 1) & 1
+                            scan = (s_rec[15] >> 5) & 1
+                            c_new[13] = wide | (0 if scan else 0x04)
+                            td_buf[c_off:c_off + 16] = c_new
+                            nm = s_rec[20:32].split(b"\xFF")[0].split(b"\x00")[0][:12].ljust(16, b"\xFF")
+                            td_buf[n_off:n_off + 16] = nm
+                        td_write_blocks(ser, 0x0000, 0x1E00, bytes(td_buf), lambda m: self.root.after(0, self._cp_append, m))
+                    self.root.after(0, self.root.bell)
+                    self.root.after(0, self._cp_append, "[SUCCESS] CHANNELS WRITTEN TO TIDRADIO TD-H3/H8!")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="TIDRADIO WRITE COMPLETE — Reboot Radio to Apply!", bg="#2E7D32", fg="#FFF"))
+                    self.root.after(0, lambda: messagebox.showinfo("Write Complete", "Tidradio TD-H3/H8 channels written! Power cycle the radio to apply."))
+                    return
                 if VARIANTS[self.current_variant].get("proto") == "uvk5":
                     with serial.Serial(port, 38400, timeout=2.0) as ser:
                         fw_ver = uvk5_handshake(ser)
