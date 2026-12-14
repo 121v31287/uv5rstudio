@@ -2118,7 +2118,7 @@ class UV5RStandaloneStudio:
         vbar.pack(fill=tk.X)
         tk.Label(vbar, text="◈ UV-5R STUDIO // RF DECK", fg="#00E5FF", bg="#0F141D", font=("Monospace", 11, "bold")).pack(side=tk.LEFT, padx=(0, 12))
         tk.Label(vbar, text="TARGET:", fg="#8B949E", bg="#0F141D", font=("Monospace", 9, "bold")).pack(side=tk.LEFT)
-        self.var_combo = ttk.Combobox(vbar, values=self.variant_labels, state="readonly", width=24)
+        self.var_combo = ttk.Combobox(vbar, values=self.variant_labels, state="readonly", width=21)
         self.var_combo.current(0)
         self.var_combo.pack(side=tk.LEFT, padx=8)
         self.var_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_variant_change())
@@ -2134,17 +2134,18 @@ class UV5RStandaloneStudio:
         if saved_skin not in APP_SKINS:
             saved_skin = "Dark Slate"
         self.ui_skin_var = tk.StringVar(value=saved_skin)
-        skin_cb = ttk.Combobox(vbar, textvariable=self.ui_skin_var, values=list(APP_SKINS.keys()), state="readonly", width=15)
-        skin_cb.pack(side=tk.RIGHT, padx=(4, 0))
-        skin_cb.bind("<<ComboboxSelected>>", lambda _e: self.apply_app_skin(self.ui_skin_var.get(), save=True))
-        tk.Label(vbar, text="HUD SKIN:", fg="#8B949E", bg="#0F141D", font=("Monospace", 9, "bold")).pack(side=tk.RIGHT)
         self.credits_btn = tk.Button(
             vbar, text="Credits", command=self.open_credits_dialog,
             bg="#181E2A", fg="#00E5FF", activebackground="#0097A7", activeforeground="#FFFFFF",
             relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
             highlightthickness=1, highlightbackground="#0097A7", font=("Monospace", 8, "bold")
         )
-        self.credits_btn.pack(side=tk.RIGHT, padx=(0, 10))
+        self.credits_btn.pack(side=tk.RIGHT, padx=(8, 0))
+        skin_cb = ttk.Combobox(vbar, textvariable=self.ui_skin_var, values=list(APP_SKINS.keys()), state="readonly", width=14)
+        skin_cb.pack(side=tk.RIGHT, padx=(4, 0))
+        skin_cb.bind("<<ComboboxSelected>>", lambda _e: self.apply_app_skin(self.ui_skin_var.get(), save=True))
+        tk.Label(vbar, text="HUD SKIN:", fg="#8B949E", bg="#0F141D", font=("Monospace", 9, "bold")).pack(side=tk.RIGHT)
+
         self.hud_pulse = tk.Label(vbar, text="◉ SYSTEM READY", fg="#00E5FF", bg="#0F141D", font=("Monospace", 9, "bold"))
         self.hud_pulse.pack(side=tk.RIGHT, padx=(8, 6))
         self.hud_scope = tk.Canvas(vbar, width=76, height=20, bg="#07090C", highlightthickness=1, highlightbackground="#0097A7")
