@@ -1,38 +1,26 @@
+# UV-5R Studio // RF & Firmware Workstation
+
+A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing themes, flashing verified firmware, managing channels, and uploading boot logos across multiple handheld radios.
+
 ## Screenshots
 
-<table>
-  <tr>
-    <td><strong>1. Theme Editor</strong><br><img src="theme_editor.png" width="420"></td>
-    <td><strong>2. Safe Flasher</strong><br><img src="flash_studio.png" width="420"></td>
-  </tr>
-  <tr>
-    <td><strong>3. Codeplug &amp; Channel Clone</strong><br><img src="codeplug_clone.png" width="420"></td>
-    <td><strong>4. Boot Logo Uploader</strong><br><img src="boot_logo.png" width="420"></td>
-  </tr>
-</table>
+- **01 // Theme Studio:** ![Theme Editor](theme_editor.png)
+- **02 // Flash Deck:** ![Flash Studio](flash_studio.png)
+- **03 // Codeplug & Channels:** ![Codeplug Clone](codeplug_clone.png)
+- **04 // Boot Logo:** ![Boot Logo](boot_logo.png)
 
-# UV-5R Mini Standalone Theme & Flash Studio
+## Supported Radios
 
-A single-file Python GUI studio for customizing the 6 built-in RGB565 color themes and safely flashing firmware on **Baofeng UV-5R Mini (Hardware V1.7)** radios—including **NRFB V0.05 (Mini 5)**, **NRFB V0.04**, and **NRF V0.27**.
+- **Baofeng UV-5R Mini / Mini-5** (`NRFB V0.05`, `NRFB V0.04`, `NRF V0.27`): Full 6-slot RGB565 theme editor, emulated dry-run flasher, 999-channel codeplug editor, MM9PDY zones, 64KB calibration backup, and boot logo uploader.
+- **Baofeng UV-17 Pro / UV-21 Pro / UV-25**: 1000-channel codeplug editor, CHIRP `.img`/`.csv` import/export, local repeater lookup, and starter packs.
+- **Quansheng UV-K5 / UV-K5(8) / UV-K6**: 200-channel USB serial read/write (`38400` baud), CHIRP `.csv`/`.img` editing, and repeater lookup.
+- **Tidradio TD-H3 / TD-H8**: 199-channel USB-C serial read/write (`38400` baud) without needing the Odmaster cloud app.
 
-## Features
-- **100% Standalone Single File (`uv5r_standalone.py`):** Includes built-in JieLi `.ufw` encryption/decryption, nested CRC-16 recalculation, `.patch.json` patching, emulated dry-run verification, and the serial bootloader flasher—no external `.py` dependencies required.
-- **Channel-Mode Theme Studio (Tab 1):** Edit all 6 theme slots (25 RGB565 colors each) with live 16-bit LCD preview, linked Channel-Mode palette groups, and reusable `.json` presets.
-- **Two-Stage Safe Flasher (Tab 2):** Mandatory `--port emu` dry-run verification unlocks live serial flashing only after all container, CRC, and update-mode checks pass.
+## Quick Start
 
-## Requirements
-- Python 3.8+ with `tkinter` and `pyserial` (`sudo apt install -y python3-tk python3-serial` on Ubuntu/Debian)
-- Your radio's matching stock `.ufw` (`stock-nrfb-v0.05.ufw`, `stock-nrfb-v0.04.ufw`, or `stock-nrf-v0.27.ufw`) and MM9PDY `.patch.json` file in the same directory.
-
-## Usage
-1. Run `python3 uv5r_standalone.py`
-2. Select your radio variant in the top bar, customize your themes in **Tab 1**, and click **Export & Send to Flasher ->**.
-3. Run **Step 1: Run Dry-Run Test (`--port emu`)**.
-4. Put the radio in `UPDATE...` mode (Power OFF -> Hold **PTT-A + `=`** -> Power ON), click **Refresh Ports**, and click **Step 2: Flash Radio Now**.
-
-## Windows Quick Start (No Terminal Needed)
-* **Option A (Prebuilt `.exe`):** Download `UV5R_Studio.exe` from the [Releases](../../releases) page, place it in a folder with your stock `.ufw` and MM9PDY `.patch.json` files, and double-click to run.
-* **Option B (Python Launcher):** Download the repository, ensure Python 3 is installed, and double-click `Launch_UV5R_Studio.bat`.
+1. **Linux:** Install dependencies (`sudo apt install -y python3-tk python3-serial`), then run `python3 uv5r_standalone.py` or `./install_linux.sh`.
+2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
+3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
 ## What's New in v1.23.0
 - **Tidradio TD-H3 & TD-H8 USB-C Support (Tab 3):** Added native 199-channel USB-C serial codeplug read/write (`38400` baud), CHIRP `.csv`/`.img` editing, Starter Packs, and Local Repeater lookup for Tidradio TD-H3 and TD-H8 handhelds without needing the Odmaster cloud app.
