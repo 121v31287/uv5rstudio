@@ -2582,7 +2582,13 @@ class UV5RStandaloneStudio:
         self.ch_tree.configure(yscrollcommand=sb.set)
         self.ch_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
-        self.ch_tree.bind("<Double-1>", lambda e: self.edit_selected_channel())
+        def _on_tree_double_click(event):
+            row_id = self.ch_tree.identify_row(event.y)
+            if row_id:
+                self.ch_tree.selection_set(row_id)
+                self.edit_selected_channel()
+
+        self.ch_tree.bind("<Double-1>", _on_tree_double_click)
 
         self.cp_log = tk.Text(self.tab_cp, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 8), height=5, wrap=tk.WORD)
         self.cp_log.pack(fill=tk.X, padx=10, pady=(4, 8))
@@ -2648,11 +2654,11 @@ class UV5RStandaloneStudio:
             self.cp_sparse[base + 25] = 1  # FM Radio On
 
         dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
         dlg.title("Radio Settings Editor (0x9000)")
         dlg.configure(bg="#1A1A1A")
         dlg.resizable(False, False)
         dlg.transient(self.root)
-        dlg.grab_set()
 
         specs = [
             ("Squelch Level (0-9):", 0, [str(i) for i in range(10)]),
@@ -2699,6 +2705,12 @@ class UV5RStandaloneStudio:
         btns.grid(row=(len(specs) + 1) // 2 + 1, column=0, columnspan=4, pady=12)
         tk.Button(btns, text="Apply Settings", command=apply_settings, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=14, pady=4).pack(side=tk.LEFT, padx=8)
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=14, pady=4).pack(side=tk.LEFT, padx=8)
+        dlg.update_idletasks()
+        dlg.deiconify()
+        dlg.grab_set()
+        dlg.update_idletasks()
+        dlg.deiconify()
+        dlg.grab_set()
 
     def open_zone_builder_dialog(self):
         existing = decode_zones_block(self.cp_sparse[0xC000:0xD000])
@@ -2706,11 +2718,11 @@ class UV5RStandaloneStudio:
             existing.append(("", set()))
 
         dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
         dlg.title("MM9PDY / Open-UV5R Zone Builder (0xC000-0xCFFF)")
         dlg.configure(bg="#1A1A1A")
         dlg.resizable(False, False)
         dlg.transient(self.root)
-        dlg.grab_set()
 
         tk.Label(dlg, text="Define up to 12 Zones (Name max 12 chars + Channel Ranges like '1-22, 30-35'):", fg="#CE93D8", bg="#1A1A1A", font=("Sans", 9, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(10, 6))
         tk.Label(dlg, text="Zone #", fg="#999", bg="#1A1A1A").grid(row=1, column=0, padx=8)
@@ -2764,6 +2776,9 @@ class UV5RStandaloneStudio:
         tk.Button(btns, text="Auto-Group Channels", command=auto_group, bg="#00838F", fg="#FFF", font=("Sans", 9, "bold"), padx=10).pack(side=tk.LEFT, padx=6)
         tk.Button(btns, text="Save Zones", command=apply_zones, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=12).pack(side=tk.LEFT, padx=6)
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=12).pack(side=tk.LEFT, padx=6)
+        dlg.update_idletasks()
+        dlg.deiconify()
+        dlg.grab_set()
 
     def open_dtmf_dialog(self):
         ani_base = 0xA000
@@ -2777,11 +2792,11 @@ class UV5RStandaloneStudio:
         cur_dn = decode_dtmf_bytes(self.cp_sparse[dn_base:dn_base + 16])
 
         dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
         dlg.title("DTMF / ANI & PTT-ID Editor (0xA000-0xA19F)")
         dlg.configure(bg="#1A1A1A")
         dlg.resizable(False, False)
         dlg.transient(self.root)
-        dlg.grab_set()
 
         tk.Label(dlg, text="Valid DTMF characters: 0-9, A, B, C, D, *, #", fg="#80DEEA", bg="#1A1A1A", font=("Sans", 9, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", padx=14, pady=(10, 6))
 
@@ -2831,12 +2846,14 @@ class UV5RStandaloneStudio:
         loc = int(sel[0])
         off = (loc - 1) * 32
         row = decode_channel_record(loc, self.cp_sparse[off:off + 32])
+
         dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
         dlg.title(f"Edit Channel {loc:03d}")
         dlg.configure(bg="#1A1A1A")
         dlg.resizable(False, False)
         dlg.transient(self.root)
-        dlg.grab_set()
+
         fields = [
             ("Name (max 12):", tk.StringVar(value=row["Name"])),
             ("RX Frequency (MHz):", tk.StringVar(value=row["Frequency"] or "462.56250")),
@@ -2851,31 +2868,58 @@ class UV5RStandaloneStudio:
             ("Skip Scan ('' or 'S'):", tk.StringVar(value=row["Skip"])),
         ]
         vmap = {}
+        first_entry = None
         for idx, (lbl, var) in enumerate(fields):
             tk.Label(dlg, text=lbl, fg="#E0E0E0", bg="#1A1A1A").grid(row=idx, column=0, sticky="w", padx=12, pady=4)
-            tk.Entry(dlg, textvariable=var, bg="#262626", fg="#FFF", width=22).grid(row=idx, column=1, padx=12, pady=4)
+            ent = tk.Entry(dlg, textvariable=var, bg="#262626", fg="#FFF", insertbackground="#FFF", width=22)
+            ent.grid(row=idx, column=1, padx=12, pady=4)
+            if first_entry is None:
+                first_entry = ent
             vmap[lbl] = var
-        def save_ch():
+
+        def save_ch(_event=None):
             try:
                 updated = {
-                    "Location": str(loc), "Name": vmap["Name (max 12):"].get().strip(),
-                    "Frequency": vmap["RX Frequency (MHz):"].get().strip(), "Duplex": vmap["Duplex ('', '+', '-', 'split', 'off'):"].get().strip(),
-                    "Offset": vmap["Offset (MHz):"].get().strip() or "0", "Tone": vmap["Tone Mode ('', 'Tone', 'TSQL', 'DTCS'):"].get().strip(),
-                    "rToneFreq": vmap["CTCSS Tone (Hz):"].get().strip() or "88.5", "cToneFreq": vmap["CTCSS Tone (Hz):"].get().strip() or "88.5",
-                    "DtcsCode": vmap["DTCS Code (e.g. 023):"].get().strip() or "23", "DtcsPolarity": vmap["DTCS Polarity (NN/NR/RN/RR):"].get().strip() or "NN",
-                    "Power": vmap["Power (High / Mid / Low):"].get().strip() or "High", "Mode": vmap["Bandwidth (FM / NFM):"].get().strip() or "FM",
+                    "Location": str(loc),
+                    "Name": vmap["Name (max 12):"].get().strip(),
+                    "Frequency": vmap["RX Frequency (MHz):"].get().strip(),
+                    "Duplex": vmap["Duplex ('', '+', '-', 'split', 'off'):"].get().strip(),
+                    "Offset": vmap["Offset (MHz):"].get().strip() or "0",
+                    "Tone": vmap["Tone Mode ('', 'Tone', 'TSQL', 'DTCS'):"].get().strip(),
+                    "rToneFreq": vmap["CTCSS Tone (Hz):"].get().strip() or "88.5",
+                    "cToneFreq": vmap["CTCSS Tone (Hz):"].get().strip() or "88.5",
+                    "DtcsCode": vmap["DTCS Code (e.g. 023):"].get().strip() or "23",
+                    "DtcsPolarity": vmap["DTCS Polarity (NN/NR/RN/RR):"].get().strip() or "NN",
+                    "Power": vmap["Power (High / Mid / Low):"].get().strip() or "High",
+                    "Mode": vmap["Bandwidth (FM / NFM):"].get().strip() or "FM",
                     "Skip": vmap["Skip Scan ('' or 'S'):"].get().strip(),
                 }
                 self.cp_sparse[off:off + 32] = encode_chirp_csv_row(updated)
                 self._refresh_channel_table()
+                if self.ch_tree.exists(str(loc)):
+                    self.ch_tree.selection_set(str(loc))
                 self._cp_append(f"Updated Channel {loc:03d}: {updated['Frequency']} MHz ({updated['Name']})")
                 dlg.destroy()
             except Exception as e:
                 messagebox.showerror("Invalid Channel Data", str(e), parent=dlg)
+
         btns = tk.Frame(dlg, bg="#1A1A1A")
         btns.grid(row=len(fields), column=0, columnspan=2, pady=10)
         tk.Button(btns, text="Save Channel", command=save_ch, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=12).pack(side=tk.LEFT, padx=6)
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=12).pack(side=tk.LEFT, padx=6)
+
+        dlg.bind("<Return>", save_ch)
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_width()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_height()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify()
+        dlg.grab_set()
+        if first_entry:
+            first_entry.focus_set()
+            first_entry.select_range(0, tk.END)
 
     def clear_selected_channel(self):
         sel = self.ch_tree.selection()
@@ -3181,39 +3225,6 @@ class UV5RStandaloneStudio:
                 self.is_running = False
 
         threading.Thread(target=worker, daemon=True).start()
-
-    def import_chirp_csv(self):
-        csv_p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select CHIRP CSV File", filetypes=[("CHIRP CSV", "*.csv"), ("All Files", "*.*")])
-        if not csv_p:
-            return
-        base_img = self.cp_file_var.get().strip()
-        if os.path.exists(base_img):
-            sparse = unpack_to_sparse(open(base_img, "rb").read())
-        else:
-            sparse = bytearray(b"\xFF" * CP_SIZE)
-        count = 0
-        try:
-            with open(csv_p, newline="", encoding="utf-8-sig") as f:
-                for row in csv.DictReader(f):
-                    loc_s = (row.get("Location") or "").strip()
-                    if not loc_s.isdigit():
-                        continue
-                    loc = int(loc_s)
-                    if 1 <= loc <= 999:
-                        rec = encode_chirp_csv_row(row)
-                        off = (loc - 1) * 32
-                        sparse[off:off + 32] = rec
-                        if rec != b"\xFF" * 32:
-                            count += 1
-            out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".img", initialfile="imported_chirp_channels.img", filetypes=[("CHIRP Image", "*.img")])
-            if not out_p:
-                return
-            open(out_p, "wb").write(pack_chirp_img(sparse))
-            self.cp_file_var.set(out_p)
-            self._cp_append(f"[SUCCESS] Imported {count} channels from {os.path.basename(csv_p)} -> {os.path.basename(out_p)}")
-            messagebox.showinfo("CSV Import Complete", f"Converted {count} channels into CHIRP-compatible .img:\n{os.path.basename(out_p)}\n\nClick '2. Upload / Clone Channels to Radio' to flash it.")
-        except Exception as e:
-            messagebox.showerror("CSV Import Error", str(e))
 
     def apply_app_skin(self, skin_name: str, save: bool = True):
         pal = APP_SKINS.get(skin_name)
