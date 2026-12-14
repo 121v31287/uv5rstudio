@@ -1780,13 +1780,11 @@ class UV5RStandaloneStudio:
         s_ok = "Stock OK" if os.path.exists(cfg["stock"]) else "Select stock .ufw"
         p_ok = "Patch OK" if os.path.exists(patch_path) else "Select patch .json"
         self.var_info.configure(text=f"[{self.current_variant}]  {s_ok}  |  {p_ok}")
-        if initial:
-            default_custom = os.path.join(STUDIO_DIR, "custom-6themes-nrfb-v0.05.ufw")
-            if os.path.exists(default_custom):
-                try:
-                    self.slots = read_ufw_themes(open(default_custom, "rb").read(), cfg["stock"], cfg["fallback_off"])
-                except Exception:
-                    pass
+        if initial and os.path.exists(cfg["stock"]):
+            try:
+                self.slots = read_ufw_themes(open(cfg["stock"], "rb").read(), cfg["stock"], cfg["fallback_off"])
+            except Exception:
+                pass
         self._refresh_theme_ui()
 
     def _build_theme_tab(self):
