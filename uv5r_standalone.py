@@ -1991,9 +1991,10 @@ class UV5RStandaloneStudio:
         style.configure("TNotebook.Tab", background="#262626", foreground="#CCC", padding=[14, 6], font=("Sans", 10, "bold"))
         style.map("TNotebook.Tab", background=[("selected", "#00838F")], foreground=[("selected", "#FFF")])
 
-        vbar = tk.Frame(self.root, bg="#1A1A24", pady=6, padx=10)
+        vbar = tk.Frame(self.root, bg="#0F141D", pady=8, padx=12)
         vbar.pack(fill=tk.X)
-        tk.Label(vbar, text="Radio Variant:", fg="#CE93D8", bg="#1A1A24", font=("Sans", 10, "bold")).pack(side=tk.LEFT)
+        tk.Label(vbar, text="◈ UV-5R STUDIO // RF DECK", fg="#00E5FF", bg="#0F141D", font=("Monospace", 11, "bold")).pack(side=tk.LEFT, padx=(0, 12))
+        tk.Label(vbar, text="TARGET:", fg="#8B949E", bg="#0F141D", font=("Monospace", 9, "bold")).pack(side=tk.LEFT)
         self.var_combo = ttk.Combobox(vbar, values=self.variant_labels, state="readonly", width=24)
         self.var_combo.current(0)
         self.var_combo.pack(side=tk.LEFT, padx=8)
@@ -2013,8 +2014,14 @@ class UV5RStandaloneStudio:
         skin_cb = ttk.Combobox(vbar, textvariable=self.ui_skin_var, values=list(APP_SKINS.keys()), state="readonly", width=15)
         skin_cb.pack(side=tk.RIGHT, padx=(4, 0))
         skin_cb.bind("<<ComboboxSelected>>", lambda _e: self.apply_app_skin(self.ui_skin_var.get(), save=True))
-        tk.Label(vbar, text="UI Skin:", fg="#80DEEA", bg="#1A1A24", font=("Sans", 9, "bold")).pack(side=tk.RIGHT)
+        tk.Label(vbar, text="HUD SKIN:", fg="#8B949E", bg="#0F141D", font=("Monospace", 9, "bold")).pack(side=tk.RIGHT)
+        self.hud_pulse = tk.Label(vbar, text="◉ SYSTEM READY", fg="#00E5FF", bg="#0F141D", font=("Monospace", 9, "bold"))
+        self.hud_pulse.pack(side=tk.RIGHT, padx=(8, 6))
+        self.hud_scope = tk.Canvas(vbar, width=76, height=20, bg="#07090C", highlightthickness=1, highlightbackground="#0097A7")
+        self.hud_scope.pack(side=tk.RIGHT, padx=(8, 0))
         self.vbar = vbar
+        self.hud_rule = tk.Canvas(self.root, height=3, bg="#0A0C10", highlightthickness=0)
+        self.hud_rule.pack(fill=tk.X)
 
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
@@ -2034,6 +2041,59 @@ class UV5RStandaloneStudio:
         self.apply_app_skin(self.ui_skin_var.get(), save=False)
         self._on_variant_change(initial=True)
         self.refresh_ports()
+        self._tick_hud(0)
+
+    def _fade_widget_bg(self, widget, c1: str, c2: str, step: int = 0, steps: int = 6):
+        try:
+            if not widget.winfo_exists():
+                return
+            r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
+            r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
+            t = step / float(steps)
+            hx = f"#{int(r1+(r2-r1)*t):02X}{int(g1+(g2-g1)*t):02X}{int(b1+(b2-b1)*t):02X}"
+            widget.configure(bg=hx)
+            if step < steps:
+                widget._fade_job = widget.after(18, lambda: self._fade_widget_bg(widget, c1, c2, step + 1, steps))
+        except Exception:
+            pass
+
+    def _tick_hud(self, step: int):
+        try:
+            pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+            active = getattr(self, "is_running", False)
+            acc = "#00FF9D" if active else pal["accent"]
+            if step % 6 == 0:
+                if active:
+                    self.hud_pulse.configure(text="⚡ TX/RX LINK ACTIVE", fg=acc)
+                else:
+                    self.hud_pulse.configure(text=f"{'◉' if (step // 6) % 2 == 0 else '◎'} SYSTEM READY", fg=acc)
+
+            # Animated 12-bar RF oscilloscope / carrier equalizer
+            sc = self.hud_scope
+            sc.configure(bg=pal["log"], highlightbackground=pal["tab"])
+            sc.delete("all")
+            import math
+            for i in range(12):
+                phase = step * (0.55 if active else 0.22) + i * 0.65
+                amp = (0.5 + 0.45 * math.sin(phase)) if active else (0.18 + 0.14 * math.sin(phase))
+                bh = max(2, int(amp * 16))
+                x0 = 3 + i * 6
+                sc.create_rectangle(x0, 18 - bh, x0 + 4, 18, fill=acc, outline="")
+
+            # Full-width glowing hairline & animated scanner sweep when active
+            rl = self.hud_rule
+            w = max(200, rl.winfo_width())
+            rl.configure(bg=pal["tab"])
+            rl.delete("all")
+            if active:
+                pos = int(((step * 18) % (w + 160)) - 80)
+                rl.create_rectangle(pos - 60, 0, pos + 60, 3, fill=acc, outline="")
+                rl.create_rectangle(pos - 20, 0, pos + 20, 3, fill="#FFFFFF", outline="")
+            else:
+                rl.create_rectangle(0, 0, w, 3, fill=pal["accent"], outline="")
+        except Exception:
+            pass
+        self.root.after(55, lambda: self._tick_hud((step + 1) % 600))
 
     def _on_variant_change(self, initial=False):
         self.current_variant = self.variant_keys[self.var_combo.current()]
@@ -3478,34 +3538,69 @@ class UV5RStandaloneStudio:
 
         self.root.configure(bg=pal["bg"])
         self.vbar.configure(bg=pal["bar"])
+        if hasattr(self, "hud_rule"):
+            self.hud_rule.configure(bg=pal["accent"])
         for w in self.vbar.winfo_children():
             if isinstance(w, tk.Label):
                 w.configure(bg=pal["bar"], fg=pal["accent"])
 
-        skip_banners = {getattr(self, n, None) for n in ("status_banner", "cp_banner", "logo_banner")}
+        style.configure("TNotebook.Tab", font=("Monospace", 9, "bold"), padding=[16, 8])
+        style.configure("Treeview", font=("Monospace", 9), rowheight=25)
+        style.configure("Treeview.Heading", font=("Monospace", 9, "bold"))
+
+        skip_banners = {getattr(self, n, None) for n in ("banner", "status_banner", "cp_banner", "logo_banner")}
         swatch_btns = set(getattr(self, "color_buttons", []))
+        for b in skip_banners:
+            if b is not None:
+                try:
+                    b.configure(font=("Monospace", 10, "bold"), highlightthickness=1, highlightbackground=pal["accent"])
+                except Exception:
+                    pass
+
+        def bind_hover(btn):
+            if getattr(btn, "_hud_hover", False):
+                return
+            btn._hud_hover = True
+            def on_enter(_e):
+                cur_pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+                if getattr(btn, "_fade_job", None):
+                    btn.after_cancel(btn._fade_job)
+                btn.configure(highlightbackground=cur_pal["accent"])
+                self._fade_widget_bg(btn, btn.cget("bg"), cur_pal["tab"])
+            def on_leave(_e):
+                cur_pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+                if getattr(btn, "_fade_job", None):
+                    btn.after_cancel(btn._fade_job)
+                btn.configure(highlightbackground=cur_pal["entry"])
+                self._fade_widget_bg(btn, btn.cget("bg"), btn._orig_bg)
+            btn.bind("<Enter>", on_enter)
+            btn.bind("<Leave>", on_leave)
 
         def walk(widget):
             if widget in skip_banners or widget in swatch_btns or widget is self.vbar:
                 return
             try:
                 if isinstance(widget, tk.LabelFrame):
-                    widget.configure(bg=pal["panel"], fg=pal["accent"])
+                    widget.configure(bg=pal["panel"], fg=pal["accent"], font=("Monospace", 9, "bold"), bd=1, relief="solid", highlightthickness=1, highlightbackground=pal["tab"])
                 elif isinstance(widget, tk.Frame):
                     cur_bg = widget.cget("bg")
-                    widget.configure(bg=pal["bg"] if cur_bg == "#121212" else pal["panel"])
+                    widget.configure(bg=pal["bg"] if cur_bg in ("#121212", "#0A0C10") else pal["panel"])
                 elif isinstance(widget, tk.Label):
-                    parent_bg = widget.master.cget("bg")
-                    widget.configure(bg=parent_bg, fg=pal["fg"])
+                    widget.configure(bg=widget.master.cget("bg"), fg=pal["fg"])
                 elif isinstance(widget, tk.Checkbutton):
-                    parent_bg = widget.master.cget("bg")
-                    widget.configure(bg=parent_bg, fg=pal["accent"], selectcolor=pal["entry"], activebackground=parent_bg, activeforeground=pal["accent"])
+                    pbg = widget.master.cget("bg")
+                    widget.configure(bg=pbg, fg=pal["accent"], selectcolor=pal["entry"], activebackground=pbg, activeforeground=pal["accent"], font=("Monospace", 9))
                 elif isinstance(widget, tk.Entry):
-                    widget.configure(bg=pal["entry"], fg=pal["fg"], insertbackground=pal["fg"])
+                    widget.configure(bg=pal["entry"], fg=pal["fg"], insertbackground=pal["accent"], relief="flat", bd=2, highlightthickness=1, highlightbackground=pal["tab"], highlightcolor=pal["accent"], font=("Monospace", 9))
                 elif isinstance(widget, tk.Text):
-                    widget.configure(bg=pal["log"], fg=pal["fg"], insertbackground=pal["fg"], relief="flat", bd=0, highlightthickness=1, highlightbackground=pal["entry"])
+                    widget.configure(bg=pal["log"], fg=pal["accent"], insertbackground=pal["accent"], relief="flat", bd=4, highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 9))
                 elif isinstance(widget, tk.Button):
-                    widget.configure(relief="flat", bd=0, cursor="hand2", activebackground=pal["tab"], activeforeground="#FFFFFF")
+                    bg = widget.cget("bg")
+                    if bg in ("#2C2C2C", "#2B2B2B", "#333", "#37474F", "#424242"):
+                        bg = pal["entry"]
+                    widget._orig_bg = bg
+                    widget.configure(bg=bg, relief="flat", bd=0, padx=8, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["entry"], activebackground=pal["tab"], activeforeground="#FFFFFF", font=("Monospace", 9, "bold"))
+                    bind_hover(widget)
             except Exception:
                 pass
             for child in widget.winfo_children():
