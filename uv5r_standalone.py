@@ -1376,6 +1376,27 @@ VARIANTS = {
         "to_stock": "uv5rmini-fw-to-stock-nrf-v0.27-hw1.7-1.1.2.patch.json",
         "fallback_off": None,
     },
+    "uv17pro": {
+        "label": "Baofeng UV-17 Pro (Codeplug Only)",
+        "codeplug_only": True,
+        "max_channels": 1000,
+        "chirp_rclass": "UV17Pro",
+        "chirp_model": "UV-17Pro",
+    },
+    "uv21pro": {
+        "label": "Baofeng UV-21 Pro (Codeplug Only)",
+        "codeplug_only": True,
+        "max_channels": 1000,
+        "chirp_rclass": "UV21ProV2",
+        "chirp_model": "UV-21ProV2",
+    },
+    "uv25": {
+        "label": "Baofeng UV-25 (Codeplug Only)",
+        "codeplug_only": True,
+        "max_channels": 1000,
+        "chirp_rclass": "UV25",
+        "chirp_model": "UV-25",
+    },
 }
 
 COLOR_LABELS = [
@@ -1529,13 +1550,13 @@ def cp_write_range(ser, start: int, end: int, buf: bytes, log_cb, key: bytes = b
 CHIRP_MAGIC = b"\x00\xffchirp\xeeimg\x00\x01"
 CHIRP_MEM_TOTAL = 0x8240
 
-def pack_chirp_img(sparse_buf: bytes) -> bytes:
+def pack_chirp_img(sparse_buf: bytes, rclass: str = "UV5RMini", model: str = "UV-5R Mini") -> bytes:
     packed = sparse_buf[0x0000:0x8040] + sparse_buf[0x9000:0x9040] + sparse_buf[0xA000:0xA1C0]
     assert len(packed) == CHIRP_MEM_TOTAL
     meta = {
-        "rclass": "UV5RMini",
+        "rclass": rclass,
         "vendor": "Baofeng",
-        "model": "UV-5R Mini",
+        "model": model,
         "variant": "",
         "chirp_version": "daily",
     }
@@ -1994,6 +2015,16 @@ class UV5RStandaloneStudio:
     def _on_variant_change(self, initial=False):
         self.current_variant = self.variant_keys[self.var_combo.current()]
         cfg = VARIANTS[self.current_variant]
+        if cfg.get("codeplug_only"):
+            self._lock_real_flash()
+            self.var_info.configure(text=f"[{self.current_variant}] Codeplug Mode ({cfg['max_channels']} ch) — Firmware Flash Locked")
+            if hasattr(self, "status_banner"):
+                self.status_banner.configure(text="FIRMWARE FLASH LOCKED — Codeplug-Only Radio Selected (Use Tab 3)", bg="#424242", fg="#FFF")
+            if hasattr(self, "nb") and hasattr(self, "tab_cp"):
+                self.nb.select(self.tab_cp)
+            if hasattr(self, "ch_tree"):
+                self._refresh_channel_table()
+            return
         patch_path = cfg["patch"] if os.path.exists(cfg["patch"]) else cfg["alt_patch"]
         self.stock_var.set(cfg["stock"])
         self.patch_var.set(patch_path)
@@ -2541,7 +2572,7 @@ class UV5RStandaloneStudio:
     def _refresh_channel_table(self):
         self.ch_tree.delete(*self.ch_tree.get_children())
         only_active = self.cp_only_active_var.get()
-        for loc in range(1, 1000):
+        for loc in range(1, VARIANTS[self.current_variant].get('max_channels', 999) + 1):
             off = (loc - 1) * 32
             row = decode_channel_record(loc, self.cp_sparse[off:off + 32])
             if only_active and not row["Frequency"]:
@@ -2674,7 +2705,7 @@ class UV5RStandaloneStudio:
         def auto_group():
             groups = []
             cur_tag, cur_set = None, set()
-            for loc in range(1, 1000):
+            for loc in range(1, VARIANTS[self.current_variant].get('max_channels', 999) + 1):
                 row = decode_channel_record(loc, self.cp_sparse[(loc - 1) * 32:loc * 32])
                 if not row["Frequency"]:
                     continue
@@ -2793,7 +2824,7 @@ class UV5RStandaloneStudio:
         if not p:
             return
         if p.lower().endswith(".img"):
-            open(p, "wb").write(pack_chirp_img(self.cp_sparse))
+            cfg_m = VARIANTS[self.current_variant]; open(p, "wb").write(pack_chirp_img(self.cp_sparse, cfg_m.get('chirp_rclass', 'UV5RMini'), cfg_m.get('chirp_model', 'UV-5R Mini')))
             if self.cp_zones_var.get():
                 open(os.path.splitext(p)[0] + ".zones.bin", "wb").write(self.cp_sparse[0xC000:0xD000])
         else:
@@ -2810,7 +2841,7 @@ class UV5RStandaloneStudio:
         with open(p, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=cols)
             w.writeheader()
-            for loc in range(1, 1000):
+            for loc in range(1, VARIANTS[self.current_variant].get('max_channels', 999) + 1):
                 row = decode_channel_record(loc, self.cp_sparse[(loc - 1) * 32:loc * 32])
                 if row["Frequency"]:
                     w.writerow(row)
