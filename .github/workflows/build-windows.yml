@@ -27,6 +27,7 @@ jobs:
           pip install pyserial pillow pyinstaller
 
       - name: Build UV5R_Studio.exe
+        shell: bash
         run: |
           pyinstaller --onefile --windowed --add-data "patches;patches" --name UV5R_Studio uv5r_standalone.py
 
