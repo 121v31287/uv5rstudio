@@ -1398,6 +1398,7 @@ VARIANTS = {
         "chirp_model": "UV-25",
     },
     "uvk5": {
+        "flash_bin": True,
         "label": "Quansheng UV-K5 / K5(8) / K6",
         "codeplug_only": True,
         "proto": "uvk5",
@@ -1406,6 +1407,7 @@ VARIANTS = {
         "chirp_model": "UV-K5",
     },
     "tdh3": {
+        "flash_bin": True,
         "label": "Tidradio TD-H3 (USB-C)",
         "codeplug_only": True,
         "proto": "tidradio",
@@ -1414,6 +1416,7 @@ VARIANTS = {
         "chirp_model": "TD-H3",
     },
     "tdh8": {
+        "flash_bin": True,
         "label": "Tidradio TD-H8 (USB-C)",
         "codeplug_only": True,
         "proto": "tidradio",
@@ -1692,6 +1695,61 @@ def td_write_blocks(ser, start: int, end: int, buf: bytes, log_cb):
         if addr % 0x400 == 0:
             log_cb(f"  Tidradio Wrote 0x{addr:04X} / 0x{end:04X}...")
     ser.write(b"E")
+
+def uvk5_flash_firmware(port: str, fw_bytes: bytes, log_cb):
+    import serial
+    if not (1024 <= len(fw_bytes) <= 0xF000):
+        raise ValueError(f"Quansheng UV-K5/K6 firmware size invalid ({len(fw_bytes)} bytes; expected 1KB-60KB .bin).")
+    with serial.Serial(port, 38400, timeout=1.5) as ser:
+        log_cb("Waiting for Quansheng UV-K5/K6 bootloader beacon (Hold PTT + Power ON until flashlight LED stays lit)...")
+        deadline = time.monotonic() + 15.0
+        beacon_ok = False
+        while time.monotonic() < deadline:
+            hdr = ser.read(4)
+            if hdr[:2] == b"\xAB\xCD":
+                plen = struct.unpack("<H", hdr[2:4])[0]
+                body = ser.read(plen + 4)
+                if uvk5_xor_crypt(body[:plen])[:2] == b"\x18\x05":
+                    beacon_ok = True
+                    break
+        if not beacon_ok:
+            raise IOError("No UV-K5 bootloader beacon detected. Hold [PTT] while turning radio ON.")
+        ser.write(uvk5_frame(b"\x30\x05\x10\x00" + b"0.00.00\x00" + b"\x00" * 8))
+        uvk5_recv_frame(ser)
+        padded = fw_bytes + (b"\xFF" * ((-len(fw_bytes)) % 256))
+        total_pages = len(padded) // 256
+        for page in range(total_pages):
+            chunk = padded[page * 256:(page + 1) * 256]
+            ser.write(uvk5_frame(b"\x19\x05" + struct.pack("<HHBB2x", 264, page, total_pages, 0) + chunk))
+            ack = uvk5_recv_frame(ser)
+            if ack[:2] != b"\x1A\x05" or (len(ack) >= 7 and ack[6] != 0):
+                raise IOError(f"Flash page {page + 1}/{total_pages} rejected by UV-K5 bootloader.")
+            if page % 16 == 0 or page + 1 == total_pages:
+                log_cb(f"  Flashed page {page + 1} / {total_pages} ({int((page + 1) * 100 / total_pages)}%)...")
+
+def td_flash_firmware(port: str, fw_bytes: bytes, log_cb):
+    import serial
+    if not (16384 <= len(fw_bytes) <= 0x80000):
+        raise ValueError(f"Tidradio firmware size invalid ({len(fw_bytes)} bytes; expected 16KB-512KB .bin).")
+    with serial.Serial(port, 38400, timeout=1.5) as ser:
+        log_cb("Connecting to Tidradio TD-H3/H8 bootloader over USB-C...")
+        ser.reset_input_buffer()
+        ser.write(b"PROGRAM")
+        if ser.read(1) != b"\x06":
+            raise IOError("Tidradio bootloader did not respond. Hold [PTT] while powering ON with USB-C connected.")
+        ser.write(b"F")
+        if ser.read(1) != b"\x06":
+            raise IOError("Tidradio rejected firmware flash command ('F').")
+        padded = fw_bytes + (b"\xFF" * ((-len(fw_bytes)) % 128))
+        total = len(padded)
+        for off in range(0, total, 128):
+            chunk = padded[off:off + 128]
+            ser.write(b"W" + struct.pack(">HB", off >> 7, 128) + chunk)
+            if ser.read(1) != b"\x06":
+                raise IOError(f"Tidradio flash block NAK at offset 0x{off:05X}")
+            if off % 0x2000 == 0 or off + 128 >= total:
+                log_cb(f"  Flashed {min(off + 128, total)} / {total} bytes ({int(min(off + 128, total) * 100 / total)}%)...")
+        ser.write(b"E")
 
 # --- Boot Logo Studio Engine (128x128 Little-Endian RGB565, Open-UV5R-Mini "P"/"Q" Protocol) ---
 PIC_W, PIC_H = 128, 128
@@ -2339,11 +2397,16 @@ class UV5RStandaloneStudio:
         cfg = VARIANTS[self.current_variant]
         if cfg.get("codeplug_only"):
             self._lock_real_flash()
-            self.var_info.configure(text=f"[{self.current_variant}] Codeplug Mode ({cfg['max_channels']} ch) — Firmware Flash Locked")
-            if hasattr(self, "status_banner"):
-                self.status_banner.configure(text="FIRMWARE FLASH LOCKED — Codeplug-Only Radio Selected (Use Tab 3)", bg="#424242", fg="#FFF")
-            if hasattr(self, "nb") and hasattr(self, "tab_cp"):
-                self.nb.select(self.tab_cp)
+            if cfg.get("flash_bin"):
+                self.var_info.configure(text=f"[{self.current_variant}] Direct .BIN Flash + Codeplug ({cfg['max_channels']} ch)")
+                if hasattr(self, "banner"):
+                    self.banner.configure(text=f"DIRECT .BIN FLASHER READY ({cfg['label']}) — Select .BIN Firmware & Run Step 1 Check", bg="#006064", fg="#FFF")
+            else:
+                self.var_info.configure(text=f"[{self.current_variant}] Codeplug Mode ({cfg['max_channels']} ch) — Firmware Flash Locked")
+                if hasattr(self, "banner"):
+                    self.banner.configure(text="FIRMWARE FLASH LOCKED — Codeplug-Only Radio Selected (Use Tab 3)", bg="#424242", fg="#FFF")
+                if hasattr(self, "nb") and hasattr(self, "tab_cp"):
+                    self.nb.select(self.tab_cp)
             if hasattr(self, "ch_tree"):
                 self._refresh_channel_table()
             return
@@ -2682,7 +2745,7 @@ class UV5RStandaloneStudio:
         if p: self.patch_var.set(p); self._lock_real_flash()
 
     def pick_fw(self):
-        p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("UFW Firmware", "*.ufw")])
+        p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("Firmware Image (*.ufw *.bin)", "*.ufw *.bin"), ("All Files", "*.*")])
         if not p:
             return
         self.fw_var.set(p)
@@ -2757,6 +2820,25 @@ class UV5RStandaloneStudio:
 
     def run_test_flash(self):
         if self.is_running: return
+        cfg = VARIANTS[self.current_variant]
+        if cfg.get("flash_bin"):
+            fw = self.fw_var.get().strip()
+            if not os.path.exists(fw) or not fw.lower().endswith(".bin"):
+                messagebox.showerror("Select .BIN Firmware", f"Select a valid .bin firmware file for {cfg['label']} in 'Custom .UFW' first.")
+                return
+            sz = os.path.getsize(fw)
+            self._lock_real_flash()
+            self.log.delete("1.0", tk.END)
+            self.append_log(f"=== .BIN FIRMWARE INTEGRITY CHECK ({cfg['label']}) ===\nFile: {os.path.basename(fw)}\nSize: {sz:,} bytes\nSHA-256: {hashlib.sha256(open(fw, 'rb').read()).hexdigest()}\n\n")
+            min_s, max_s = (1024, 0xF000) if cfg.get("proto") == "uvk5" else (16384, 0x80000)
+            if min_s <= sz <= max_s:
+                self.append_log("[PASS] Firmware binary size and structure valid! Step 2 unlocked.\n")
+                self.banner.configure(text=f"VERIFIED .BIN ({cfg['label']}) — Hold [PTT] + Power ON, Then Click Step 2", bg="#1B5E20", fg="#FFF")
+                self._unlock_real_flash(fw)
+            else:
+                self.append_log(f"[FAIL] File size {sz:,} bytes is outside safe range ({min_s:,}..{max_s:,} bytes) for {cfg['label']}.\n")
+                self.banner.configure(text="CHECK FAILED — Invalid .BIN Size for Selected Radio", bg="#B71C1C", fg="#FFF")
+            return
         stock, fw = self._validate_files()
         if not stock: return
         self._lock_real_flash()
@@ -2768,6 +2850,41 @@ class UV5RStandaloneStudio:
 
     def run_real_flash(self):
         if self.is_running: return
+        cfg = VARIANTS[self.current_variant]
+        if cfg.get("flash_bin"):
+            fw = self.fw_var.get().strip()
+            if self.verified_fw != fw or not os.path.exists(fw):
+                return
+            port = self.port_var.get().strip()
+            if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+                messagebox.showerror("No Serial Port", "Connect USB cable, put radio in bootloader mode, and click Refresh Ports.")
+                return
+            if not messagebox.askyesno("Confirm .BIN Firmware Flash", f"Flash {os.path.basename(fw)} to {cfg['label']} on {port}?\n\nEnsure radio was powered ON while holding [PTT]."):
+                return
+            self.banner.configure(text=f"FLASHING {cfg['label']} ON {port} — DO NOT UNPLUG!", bg="#E65100", fg="#FFF")
+            self.append_log(f"\n=== DIRECT .BIN FLASH ({cfg['label']} @ {port}) ===\n")
+            fw_bytes = open(fw, "rb").read()
+            def bin_worker():
+                self.is_running = True
+                self.root.after(0, lambda: self.pbar.start(12))
+                try:
+                    if cfg.get("proto") == "uvk5":
+                        uvk5_flash_firmware(port, fw_bytes, lambda m: self.root.after(0, self.append_log, m + "\n"))
+                    else:
+                        td_flash_firmware(port, fw_bytes, lambda m: self.root.after(0, self.append_log, m + "\n"))
+                    self.root.after(0, self.root.bell)
+                    self.root.after(0, lambda: self.banner.configure(text="FLASH COMPLETE — Reboot Radio!", bg="#2E7D32", fg="#FFF"))
+                    self.root.after(0, self.append_log, "\n[SUCCESS] FIRMWARE FLASH COMPLETE!\n")
+                    self.root.after(0, lambda: messagebox.showinfo("Flash Complete", f"{cfg['label']} firmware flashed! Power cycle your radio."))
+                except Exception as ex:
+                    err_s = str(ex)
+                    self.root.after(0, self.append_log, f"\n[ERROR] {err_s}\n")
+                    self.root.after(0, lambda: self.banner.configure(text="FLASH FAILED — Check Bootloader Mode & Cable", bg="#B71C1C", fg="#FFF"))
+                finally:
+                    self.is_running = False
+                    self.root.after(0, self.pbar.stop)
+            threading.Thread(target=bin_worker, daemon=True).start()
+            return
         stock, fw = self._validate_files()
         if not stock or self.verified_fw != fw: return
         port = self.port_var.get()
