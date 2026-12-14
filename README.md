@@ -34,48 +34,6 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 * **Option A (Prebuilt `.exe`):** Download `UV5R_Studio.exe` from the [Releases](../../releases) page, place it in a folder with your stock `.ufw` and MM9PDY `.patch.json` files, and double-click to run.
 * **Option B (Python Launcher):** Download the repository, ensure Python 3 is installed, and double-click `Launch_UV5R_Studio.bat`.
 
-## What's New in v1.2.0 (Master Suite)
-* **One-Click Back to Stock (`v1.1.0`):** Automatically pairs your stock `.ufw` with MM9PDY's `to-stock` recovery patch, verifies via `--port emu`, and restores Baofeng factory firmware safely.
-* **Automatic Variant Detection:** Verifies stock `.ufw` SHA-256 hashes and auto-selects `NRFB V0.05`, `NRFB V0.04`, or `NRF V0.27`.
-* **Universal Firmware & Patch Loader (`v1.2.0`):** Load and flash *any* compatible `.ufw` (including clean-room `Open-UV5R-Mini` builds) or `.patch.json` mod directly from Tab 2.
-
-### 5. Channel & Codeplug Backup / Clone (Tab 3)
-1. Power the radio **ON** normally (**do not** hold `PTT-A + =` for bootloader mode).
-2. Open **Tab 3 (Channel & Codeplug Clone)** and click **Refresh Ports**.
-3. Click **1. Download / Backup Channels from Radio** to save a CHIRP-compatible `.img` file (plus an optional `.zones.bin` sidecar for MM9PDY zones).
-4. To clone onto another radio (or upload a `.img` edited in CHIRP), connect the target radio in normal power-on mode and click **2. Upload / Clone Channels to Radio** (calibration at `0xF000+` is never touched).
-
-### 6. Boot Logo Uploader (Tab 4 — Open-UV5R-Mini Firmware)
-1. Power the radio **ON** normally and open **Tab 4 (Boot Logo Uploader)**.
-2. Click **Choose Image (PNG/JPG/BMP)** to auto-resize and preview your splash screen in `128x128` RGB565.
-3. Click **Upload Logo to Radio** (or **Clear Logo** to restore a blank boot screen) and power cycle the radio.
-
-## What's New in v1.3.0 & v1.4.0
-* **Channel & Codeplug Clone (Tab 3):** Backup and clone 999 channels, settings, and MM9PDY zones at 115200 baud with native CHIRP `.img` compatibility and auto-detected cipher keys (`BHT ` / `CO 7`).
-* **Boot Logo Uploader (Tab 4):** Convert PNG/JPG/BMP images to 128x128 RGB565 with live preview and upload over USB on Open-UV5R-Mini firmware.
-
-
-## What's New in v1.5.0
-* **7-Preset Theme Library & Fill All 6 (Tab 1):** One-click theme presets (`Stock Cyan`, `Royal Purple`, `Ferrite Core`, `Phosphor NVG`, `Crimson Tactical`, `Cobalt Radar`, `High-Vis Amber`) plus a **Fill All 6** button to populate all 6 slots instantly.
-* **Bundled MM9PDY 1.1.2 Patches:** Mod and `to-stock` recovery patches for `NRFB V0.05`, `NRFB V0.04`, and `NRF V0.27` are built right into the repo and `UV5R_Studio.exe`—users only need to provide their single matching `stock-*.ufw` file.
-* **CHIRP `.csv` Direct Import (Tab 3):** Convert standard CHIRP / RepeaterBook `.csv` exports directly into CHIRP-compatible `.img` files and upload them to the radio.
-* **Linux Application Menu Installer (`install_linux.sh`):** Adds a clickable **UV-5R Mini Theme & Flash Studio** launcher to Ubuntu/Debian desktop menus.
-
-## What's New in v1.6.0
-* **Built-In 999-Channel & Frequency Spreadsheet Editor (Tab 3):** View, add, edit, and clear channels directly inside the Studio without needing external software, with double-click channel editing, **Programmed Only** filtering, and full CHIRP `.img` / `.csv` import & export.
-* **Privacy-Safe Defaults:** Starts with a clean channel table and generic national simplex/NOAA preview channels (`146.52000` / `162.55000`).
-
-## What's New in v1.7.0 – v1.9.0
-* **One-Click Channel Starter Packs (Tab 3):** Instantly append **FRS / GMRS (22 Ch)**, **NOAA Weather (7 Ch, TX-locked)**, **MURS License-Free (5 Ch)**, or **Ham Simplex Calling (5 Ch)** frequency packs into open slots.
-* **Visual Radio Settings Editor (Tab 3):** Configure Squelch, Battery Save, VOX, Backlight Timer, Dual Watch, TOT, VFO Display Mode, Roger Beep, and Power-On Display (`0x9000`) directly in the app.
-* **MM9PDY / Open-UV5R Zone Builder (Tab 3):** Organize up to 24 named channel zones (`0xC000–0xCFFF` with `CRC-16/XMODEM`) manually or via one-click **Auto-Group Channels**.
-
-## What's New in v1.10.0
-* **Customizable UI Skin Switcher:** Switch the Studio's own color scheme on the fly between 7 built-in themes (**Dark Slate**, **Royal Purple**, **Midnight Navy**, **Phosphor NVG**, **Amber Ops**, **Crimson Tactical**, and **Clean Light**) with automatic preference saving (`~/.uv5rstudio_ui.json`).
-
-## What's New in v1.11.0
-* **Multi-Radio Channel & Codeplug Support:** Added support for **Baofeng UV-17 Pro**, **UV-21 Pro**, and **UV-25** (`1000` channels, native CHIRP `.img`/`.csv`, Starter Packs, and Radio Settings) in Tab 3, with automatic firmware-flash lockout when a non-UV-5R Mini model is selected.
-
 ## What's New in v1.23.0
 - **Tidradio TD-H3 & TD-H8 USB-C Support (Tab 3):** Added native 199-channel USB-C serial codeplug read/write (`38400` baud), CHIRP `.csv`/`.img` editing, Starter Packs, and Local Repeater lookup for Tidradio TD-H3 and TD-H8 handhelds without needing the Odmaster cloud app.
 
@@ -112,6 +70,47 @@ A single-file Python GUI studio for customizing the 6 built-in RGB565 color them
 ## What's New in v1.12.0
 * **DTMF / ANI & PTT-ID Editor (Tab 3):** Edit your Own Radio ANI ID (`0xA000`), PTT-ID mode (`Off`, `BOT`, `EOT`, `Both`), DTMF tone/gap speed, and Up/Down DTMF sequences (`0xA180–0xA19F`) right inside the Studio.
 * **Custom Application Icon (`uv5rstudio.png` / `.ico`):** Added a custom handheld radio icon across the window title bar, Linux desktop launcher (`install_linux.sh`), and Windows `UV5R_Studio.exe` executable.
+
+## What's New in v1.11.0
+* **Multi-Radio Channel & Codeplug Support:** Added support for **Baofeng UV-17 Pro**, **UV-21 Pro**, and **UV-25** (`1000` channels, native CHIRP `.img`/`.csv`, Starter Packs, and Radio Settings) in Tab 3, with automatic firmware-flash lockout when a non-UV-5R Mini model is selected.
+
+## What's New in v1.10.0
+* **Customizable UI Skin Switcher:** Switch the Studio's own color scheme on the fly between 7 built-in themes (**Dark Slate**, **Royal Purple**, **Midnight Navy**, **Phosphor NVG**, **Amber Ops**, **Crimson Tactical**, and **Clean Light**) with automatic preference saving (`~/.uv5rstudio_ui.json`).
+
+## What's New in v1.7.0 – v1.9.0
+* **One-Click Channel Starter Packs (Tab 3):** Instantly append **FRS / GMRS (22 Ch)**, **NOAA Weather (7 Ch, TX-locked)**, **MURS License-Free (5 Ch)**, or **Ham Simplex Calling (5 Ch)** frequency packs into open slots.
+* **Visual Radio Settings Editor (Tab 3):** Configure Squelch, Battery Save, VOX, Backlight Timer, Dual Watch, TOT, VFO Display Mode, Roger Beep, and Power-On Display (`0x9000`) directly in the app.
+* **MM9PDY / Open-UV5R Zone Builder (Tab 3):** Organize up to 24 named channel zones (`0xC000–0xCFFF` with `CRC-16/XMODEM`) manually or via one-click **Auto-Group Channels**.
+
+## What's New in v1.6.0
+* **Built-In 999-Channel & Frequency Spreadsheet Editor (Tab 3):** View, add, edit, and clear channels directly inside the Studio without needing external software, with double-click channel editing, **Programmed Only** filtering, and full CHIRP `.img` / `.csv` import & export.
+* **Privacy-Safe Defaults:** Starts with a clean channel table and generic national simplex/NOAA preview channels (`146.52000` / `162.55000`).
+
+## What's New in v1.5.0
+* **7-Preset Theme Library & Fill All 6 (Tab 1):** One-click theme presets (`Stock Cyan`, `Royal Purple`, `Ferrite Core`, `Phosphor NVG`, `Crimson Tactical`, `Cobalt Radar`, `High-Vis Amber`) plus a **Fill All 6** button to populate all 6 slots instantly.
+* **Bundled MM9PDY 1.1.2 Patches:** Mod and `to-stock` recovery patches for `NRFB V0.05`, `NRFB V0.04`, and `NRF V0.27` are built right into the repo and `UV5R_Studio.exe`—users only need to provide their single matching `stock-*.ufw` file.
+* **CHIRP `.csv` Direct Import (Tab 3):** Convert standard CHIRP / RepeaterBook `.csv` exports directly into CHIRP-compatible `.img` files and upload them to the radio.
+* **Linux Application Menu Installer (`install_linux.sh`):** Adds a clickable **UV-5R Mini Theme & Flash Studio** launcher to Ubuntu/Debian desktop menus.
+
+## What's New in v1.3.0 & v1.4.0
+* **Channel & Codeplug Clone (Tab 3):** Backup and clone 999 channels, settings, and MM9PDY zones at 115200 baud with native CHIRP `.img` compatibility and auto-detected cipher keys (`BHT ` / `CO 7`).
+* **Boot Logo Uploader (Tab 4):** Convert PNG/JPG/BMP images to 128x128 RGB565 with live preview and upload over USB on Open-UV5R-Mini firmware.
+
+## What's New in v1.2.0 (Master Suite)
+* **One-Click Back to Stock (`v1.1.0`):** Automatically pairs your stock `.ufw` with MM9PDY's `to-stock` recovery patch, verifies via `--port emu`, and restores Baofeng factory firmware safely.
+* **Automatic Variant Detection:** Verifies stock `.ufw` SHA-256 hashes and auto-selects `NRFB V0.05`, `NRFB V0.04`, or `NRF V0.27`.
+* **Universal Firmware & Patch Loader (`v1.2.0`):** Load and flash *any* compatible `.ufw` (including clean-room `Open-UV5R-Mini` builds) or `.patch.json` mod directly from Tab 2.
+
+### 5. Channel & Codeplug Backup / Clone (Tab 3)
+1. Power the radio **ON** normally (**do not** hold `PTT-A + =` for bootloader mode).
+2. Open **Tab 3 (Channel & Codeplug Clone)** and click **Refresh Ports**.
+3. Click **1. Download / Backup Channels from Radio** to save a CHIRP-compatible `.img` file (plus an optional `.zones.bin` sidecar for MM9PDY zones).
+4. To clone onto another radio (or upload a `.img` edited in CHIRP), connect the target radio in normal power-on mode and click **2. Upload / Clone Channels to Radio** (calibration at `0xF000+` is never touched).
+
+### 6. Boot Logo Uploader (Tab 4 — Open-UV5R-Mini Firmware)
+1. Power the radio **ON** normally and open **Tab 4 (Boot Logo Uploader)**.
+2. Click **Choose Image (PNG/JPG/BMP)** to auto-resize and preview your splash screen in `128x128` RGB565.
+3. Click **Upload Logo to Radio** (or **Clear Logo** to restore a blank boot screen) and power cycle the radio.
 
 ## Disclaimer & Limitation of Liability
 **USE AT YOUR OWN RISK.** Modifying and flashing custom or third-party radio firmware carries an inherent risk of permanently rendering your device inoperable ("bricking"), voiding manufacturer warranties, or causing unintended RF behavior.
