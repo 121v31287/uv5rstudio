@@ -2567,13 +2567,17 @@ class UV5RStandaloneStudio:
         tk.Button(bar2, text="Radio Settings", command=self.open_radio_settings_dialog, bg="#5D4037", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
         tk.Button(bar2, text="Zone Builder", command=self.open_zone_builder_dialog, bg="#6A1B9A", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(bar2, text="DTMF / ANI", command=self.open_dtmf_dialog, bg="#006064", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
-        tk.Button(bar2, text="Edit Selected Channel", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
-        tk.Button(bar2, text="Clear Channel", command=self.clear_selected_channel, bg="#B71C1C", fg="#FFF").pack(side=tk.RIGHT, padx=4)
+        tk.Button(bar2, text="Edit Selected", command=self.edit_selected_channel, bg="#0277BD", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
+        tk.Button(bar2, text="Bulk Edit", command=self.bulk_edit_channels, bg="#00695C", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
+        tk.Button(bar2, text="Find Dupes", command=self.find_duplicate_channels, bg="#E65100", fg="#FFF", font=("Sans", 9, "bold")).pack(side=tk.RIGHT, padx=2)
+        tk.Button(bar2, text="▼", command=lambda: self.move_selected_channel(1), bg="#37474F", fg="#FFF", width=2).pack(side=tk.RIGHT, padx=1)
+        tk.Button(bar2, text="▲", command=lambda: self.move_selected_channel(-1), bg="#37474F", fg="#FFF", width=2).pack(side=tk.RIGHT, padx=1)
+        tk.Button(bar2, text="Clear", command=self.clear_selected_channel, bg="#B71C1C", fg="#FFF").pack(side=tk.RIGHT, padx=3)
 
         tbl_frame = tk.Frame(self.tab_cp, bg="#121212")
         tbl_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=2)
         cols = ("ch", "name", "freq", "dup", "off", "tmode", "tone", "pwr", "mode", "scan")
-        self.ch_tree = ttk.Treeview(tbl_frame, columns=cols, show="headings", height=13)
+        self.ch_tree = ttk.Treeview(tbl_frame, columns=cols, show="headings", height=13, selectmode="extended")
         headers = [("ch", "Ch", 44), ("name", "Name", 130), ("freq", "RX Freq (MHz)", 105), ("dup", "Dup", 46), ("off", "Offset", 82), ("tmode", "Tone Mode", 76), ("tone", "Tone/DCS", 78), ("pwr", "Power", 58), ("mode", "Mode", 52), ("scan", "Scan", 48)]
         for cid, label, w in headers:
             self.ch_tree.heading(cid, text=label)
@@ -2583,6 +2587,8 @@ class UV5RStandaloneStudio:
         self.ch_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
         self.ch_tree.bind("<Double-1>", self._on_tree_double_click)
+        self.ch_tree.bind("<Alt-Up>", lambda _e: self.move_selected_channel(-1))
+        self.ch_tree.bind("<Alt-Down>", lambda _e: self.move_selected_channel(1))
 
         self.cp_log = tk.Text(self.tab_cp, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 8), height=5, wrap=tk.WORD)
         self.cp_log.pack(fill=tk.X, padx=10, pady=(4, 8))
@@ -3041,10 +3047,122 @@ class UV5RStandaloneStudio:
         sel = self.ch_tree.selection()
         if not sel:
             return
-        loc = int(sel[0])
-        self.cp_sparse[(loc - 1) * 32:loc * 32] = b"\xFF" * 32
+        if len(sel) > 1 and not messagebox.askyesno("Clear Channels", f"Clear {len(sel)} selected channels?"):
+            return
+        for item in sel:
+            loc = int(item)
+            self.cp_sparse[(loc - 1) * 32:loc * 32] = b"\xFF" * 32
         self._refresh_channel_table()
-        self._cp_append(f"Cleared Channel {loc:03d}.")
+        self._cp_append(f"Cleared {len(sel)} channel(s).")
+
+    def move_selected_channel(self, direction: int):
+        sel = self.ch_tree.selection()
+        if len(sel) != 1:
+            messagebox.showinfo("Move Channel", "Select a single channel row to move Up or Down.")
+            return
+        loc = int(sel[0])
+        max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+        target = loc + direction
+        if not (1 <= target <= max_ch):
+            return
+        off_a, off_b = (loc - 1) * 32, (target - 1) * 32
+        self.cp_sparse[off_a:off_a + 32], self.cp_sparse[off_b:off_b + 32] = (
+            bytes(self.cp_sparse[off_b:off_b + 32]),
+            bytes(self.cp_sparse[off_a:off_a + 32]),
+        )
+        self._refresh_channel_table()
+        if self.ch_tree.exists(str(target)):
+            self.ch_tree.selection_set(str(target))
+            self.ch_tree.see(str(target))
+        self._cp_append(f"Swapped Channel {loc:03d} <-> {target:03d}.")
+
+    def bulk_edit_channels(self):
+        sel = self.ch_tree.selection()
+        if not sel:
+            messagebox.showinfo("Bulk Edit", "Select one or more channels first (Ctrl+Click or Shift+Click).")
+            return
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title(f"Bulk Edit ({len(sel)} Selected)")
+        dlg.configure(bg="#1A1A1A")
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        pwr_v, mode_v, scan_v, dup_v, off_v = (
+            tk.StringVar(value="(No Change)"), tk.StringVar(value="(No Change)"),
+            tk.StringVar(value="(No Change)"), tk.StringVar(value="(No Change)"), tk.StringVar()
+        )
+        for idx, (lbl, var, vals) in enumerate([
+            ("TX Power:", pwr_v, ["(No Change)", "High", "Mid", "Low"]),
+            ("Bandwidth:", mode_v, ["(No Change)", "FM", "NFM"]),
+            ("Scan List:", scan_v, ["(No Change)", "Yes", "Skip"]),
+            ("Duplex:", dup_v, ["(No Change)", "", "+", "-", "split", "off"]),
+        ]):
+            tk.Label(dlg, text=lbl, fg="#E0E0E0", bg="#1A1A1A").grid(row=idx, column=0, sticky="w", padx=14, pady=4)
+            ttk.Combobox(dlg, textvariable=var, values=vals, state="readonly", width=18).grid(row=idx, column=1, padx=14, pady=4)
+        tk.Label(dlg, text="Offset MHz (blank=keep):", fg="#E0E0E0", bg="#1A1A1A").grid(row=4, column=0, sticky="w", padx=14, pady=4)
+        tk.Entry(dlg, textvariable=off_v, bg="#262626", fg="#FFF", insertbackground="#FFF", width=20).grid(row=4, column=1, padx=14, pady=4)
+        def apply_bulk(_e=None):
+            changed = 0
+            try:
+                new_off = off_v.get().strip()
+                if new_off:
+                    float(new_off)
+                for item in sel:
+                    loc = int(item)
+                    off = (loc - 1) * 32
+                    row = decode_channel_record(loc, self.cp_sparse[off:off + 32])
+                    if not row["Frequency"]:
+                        continue
+                    if pwr_v.get() != "(No Change)": row["Power"] = pwr_v.get()
+                    if mode_v.get() != "(No Change)": row["Mode"] = mode_v.get()
+                    if scan_v.get() != "(No Change)": row["Skip"] = "S" if scan_v.get() == "Skip" else ""
+                    if dup_v.get() != "(No Change)": row["Duplex"] = dup_v.get()
+                    if new_off: row["Offset"] = new_off
+                    self.cp_sparse[off:off + 32] = encode_chirp_csv_row(row)
+                    changed += 1
+                self._refresh_channel_table()
+                for item in sel:
+                    if self.ch_tree.exists(item):
+                        self.ch_tree.selection_add(item)
+                self._cp_append(f"[SUCCESS] Bulk-updated {changed} channel(s).")
+                dlg.destroy()
+            except Exception as e:
+                messagebox.showerror("Bulk Edit Error", str(e), parent=dlg)
+        btns = tk.Frame(dlg, bg="#1A1A1A")
+        btns.grid(row=5, column=0, columnspan=2, pady=10)
+        tk.Button(btns, text="Apply", command=apply_bulk, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=12).pack(side=tk.LEFT, padx=6)
+        tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=12).pack(side=tk.LEFT, padx=6)
+        dlg.bind("<Return>", apply_bulk)
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.update_idletasks()
+        dlg.deiconify()
+        dlg.grab_set()
+
+    def find_duplicate_channels(self):
+        max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+        seen, dupes = {}, []
+        for loc in range(1, max_ch + 1):
+            row = decode_channel_record(loc, self.cp_sparse[(loc - 1) * 32:loc * 32])
+            if not row["Frequency"]:
+                continue
+            if row["Frequency"] in seen:
+                dupes.append((loc, row["Frequency"], row["Name"], seen[row["Frequency"]]))
+            else:
+                seen[row["Frequency"]] = (loc, row["Name"])
+        if not dupes:
+            messagebox.showinfo("No Duplicates", "All programmed RX frequencies are unique!")
+            return
+        self.ch_tree.selection_remove(*self.ch_tree.selection())
+        for loc, freq, name, (floc, fname) in dupes:
+            if self.ch_tree.exists(str(loc)):
+                self.ch_tree.selection_add(str(loc))
+            self._cp_append(f"Duplicate: Ch {loc:03d} ({freq} '{name}') matches Ch {floc:03d} ('{fname}')")
+        self.ch_tree.see(str(dupes[0][0]))
+        if messagebox.askyesno("Duplicates Found", f"Found {len(dupes)} duplicate channel(s). Clear the extra copies?"):
+            for loc, _, _, _ in dupes:
+                self.cp_sparse[(loc - 1) * 32:loc * 32] = b"\xFF" * 32
+            self._refresh_channel_table()
+            self._cp_append(f"[SUCCESS] Cleared {len(dupes)} duplicate channel(s).")
 
     def open_cp_img_file(self):
         p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("CHIRP Image / Binary", "*.img *.bin"), ("All Files", "*.*")])
