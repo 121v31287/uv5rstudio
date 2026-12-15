@@ -3750,6 +3750,46 @@ class UV5RStandaloneStudio:
         def apply_settings():
             for off, cb in combos:
                 self.cp_sparse[base + off] = cb.current()
+            p_type = VARIANTS[self.current_variant].get("proto")
+            if p_type in ("uvk5", "tidradio"):
+                port = self.port_var.get().strip()
+                if (port.startswith("/dev/") or port.upper().startswith("COM")) and messagebox.askyesno(
+                    "Sync Settings Over USB?",
+                    f"Write updated Squelch, Save, VOX, Backlight & Beep settings directly to {VARIANTS[self.current_variant]['label']} on {port}?",
+                    parent=dlg
+                ):
+                    try:
+                        import serial
+                        sq_v = self.cp_sparse[0x9000]
+                        sv_v = self.cp_sparse[0x9001]
+                        vx_v = self.cp_sparse[0x9002]
+                        bl_v = self.cp_sparse[0x9003]
+                        rb_v = self.cp_sparse[0x900D]
+                        if p_type == "uvk5":
+                            with serial.Serial(port, 38400, timeout=1.5) as ser:
+                                uvk5_handshake(ser)
+                                blk = uvk5_read_eeprom(ser, 0x0E70, 0x0E90, lambda _m: None)
+                                blk[0x00] = min(9, sq_v)
+                                blk[0x02] = min(4, sv_v)
+                                blk[0x03] = min(10, vx_v)
+                                blk[0x04] = min(10, bl_v)
+                                blk[0x09] = min(2, rb_v)
+                                uvk5_write_eeprom(ser, 0x0E70, 0x0E90, bytes(blk), lambda _m: None)
+                        else:
+                            with serial.Serial(port, 38400, timeout=1.5) as ser:
+                                td_handshake(ser)
+                                blk = td_read_blocks(ser, 0x1C00, 0x1C20, lambda _m: None)
+                                blk[0x00] = min(9, sq_v)
+                                blk[0x01] = min(4, sv_v)
+                                blk[0x02] = min(9, vx_v)
+                                blk[0x03] = min(10, bl_v)
+                                blk[0x07] = 1 if rb_v else 0
+                                td_handshake(ser)
+                                td_write_blocks(ser, 0x1C00, 0x1C20, bytes(blk), lambda _m: None)
+                        self._cp_append(f"[SUCCESS] Wrote Radio Settings directly over USB to {VARIANTS[self.current_variant]['label']}!")
+                    except Exception as ex:
+                        messagebox.showerror("USB Settings Error", str(ex), parent=dlg)
+                        return
             self._cp_append("[SUCCESS] Updated Radio Settings (0x9000). Click '2. Write to Radio' or 'Save .IMG' to apply.")
             (dlg.grab_release(), dlg.destroy())
 
@@ -5053,6 +5093,27 @@ class UV5RStandaloneStudio:
             self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.DISABLED), self.cp_write_btn.configure(state=tk.DISABLED), self.cp_cal_btn.configure(state=tk.DISABLED)))
             try:
                 import serial
+                p_type = VARIANTS[self.current_variant].get("proto")
+                if p_type == "uvk5":
+                    with serial.Serial(port, 38400, timeout=1.5) as ser:
+                        fw_v = uvk5_handshake(ser)
+                        self.root.after(0, self._cp_append, f"Connected to Quansheng UV-K5/K6 ({fw_v}). Dumping full 8KB EEPROM (0x0000-0x1FFF + 0x1E00 calibration)...")
+                        dump = uvk5_read_eeprom(ser, 0x0000, 0x2000, lambda m: self.root.after(0, self._cp_append, m))
+                    open(out_p, "wb").write(dump)
+                    self.root.after(0, self.root.bell)
+                    self.root.after(0, self._cp_append, f"[SUCCESS] Saved 8,192-byte Quansheng full EEPROM + calibration rescue dump -> {os.path.basename(out_p)}")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="QUANSHENG 8KB CALIBRATION RESCUE BACKUP COMPLETE!", bg="#2E7D32", fg="#FFF"))
+                    return
+                elif p_type == "tidradio":
+                    with serial.Serial(port, 38400, timeout=1.5) as ser:
+                        ident = td_handshake(ser)
+                        self.root.after(0, self._cp_append, f"Connected to Tidradio ({ident}). Dumping full 8KB EEPROM (0x0000-0x1FFF + 0x1E00 calibration)...")
+                        dump = td_read_blocks(ser, 0x0000, 0x2000, lambda m: self.root.after(0, self._cp_append, m))
+                    open(out_p, "wb").write(dump)
+                    self.root.after(0, self.root.bell)
+                    self.root.after(0, self._cp_append, f"[SUCCESS] Saved 8,192-byte Tidradio full EEPROM + calibration rescue dump -> {os.path.basename(out_p)}")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="TIDRADIO 8KB CALIBRATION RESCUE BACKUP COMPLETE!", bg="#2E7D32", fg="#FFF"))
+                    return
                 full_buf = bytearray(b"\xFF" * 0x10000)
                 with serial.Serial(port, 115200, timeout=1.5) as ser:
                     _, model = cp_handshake(ser)
