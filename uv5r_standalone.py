@@ -3367,6 +3367,7 @@ class UV5RStandaloneStudio:
         m_cfg.add_command(label="MM9PDY Zone Builder (0xC000)...", command=self.open_zone_builder_dialog)
         m_cfg.add_command(label="DTMF / ANI & PTT-ID (0xA000)...", command=self.open_dtmf_dialog)
         m_cfg.add_separator()
+        m_cfg.add_command(label="Feature Toggle Matrix (On / Off)...", command=self.open_feature_toggles_dialog)
         m_cfg.add_command(label="Hardware Calibration Tuner (0xF000)...", command=self.open_calibration_tuner_dialog)
 
         m_packs = make_hud_menu(bar2, "Starter Packs ▾")
@@ -3916,6 +3917,91 @@ class UV5RStandaloneStudio:
         tk.Button(btns, text="Play CW Audio", command=play_cw, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=10, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.LEFT)
         tk.Button(btns, text="Export .WAV", command=save_cw, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=10, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.LEFT, padx=6)
         tk.Button(btns, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy()), bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify(); dlg.grab_set()
+
+    def open_feature_toggles_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("Radio Hardware & Firmware Feature Toggle Matrix (0x9000)")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14); hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ RADIO HARDWARE & FIRMWARE FEATURE TOGGLE MATRIX", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=14, pady=10)
+        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        # Table headers
+        for col, (txt, w) in enumerate([("Feature", 24), ("State", 10), ("Description & Hardware Effect", 48)]):
+            tk.Label(body, text=txt, fg=pal["accent"], bg=pal["bar"], font=("Monospace", 8, "bold"), width=w, anchor="w", padx=6, pady=4).grid(row=0, column=col, sticky="ew", padx=1, pady=(0, 4))
+
+        features = [
+            ("Voice Prompts", 0x9004, 1, 0, "Spoken English voice confirmations on key/mode changes"),
+            ("Keypad Beep", 0x9005, 1, 0, "Audible confirmation chirp when pressing front keys"),
+            ("Auto Keypad Lock", 0x9006, 1, 0, "Automatically lock front buttons after 15s idle"),
+            ("Dual Watch (TDR)", 0x9007, 1, 0, "Monitor both VFO-A and VFO-B simultaneously"),
+            ("FM Broadcast (65-108)", 0x9008, 1, 0, "Enable built-in commercial FM radio receiver"),
+            ("Emergency Alarm Siren", 0x9009, 1, 0, "Enable loud alarm siren & strobe on alarm key"),
+            ("NOAA Weather Alert", 0x900A, 1, 0, "Enable NOAA weather band & SAME emergency alert"),
+            ("Busy Channel Lockout", 0x900B, 1, 0, "Block TX if frequency already has an active signal"),
+            ("Tail Tone Elim (STE)", 0x900C, 1, 0, "Suppress squelch crash noise at end of transmission"),
+            ("Roger Beep", 0x900D, 1, 0, "Transmit end-of-transmission confirmation tone"),
+        ]
+
+        t_vars = []
+        for r_idx, (fname, addr, on_v, off_v, desc) in enumerate(features, 1):
+            cur_b = self.cp_sparse[addr]
+            is_on = (cur_b != off_v) if cur_b != 0xFF else True
+            var = tk.BooleanVar(value=is_on)
+            t_vars.append((addr, on_v, off_v, var))
+
+            tk.Label(body, text=fname, fg=pal["fg"], bg=pal["panel"], font=("Monospace", 8, "bold"), anchor="w", padx=6).grid(row=r_idx, column=0, sticky="w", pady=2)
+            btn = tk.Checkbutton(
+                body, text="ON" if is_on else "OFF", variable=var, indicatoron=False, width=8,
+                bg="#1B5E20" if is_on else "#37474F", fg="#FFFFFF", selectcolor="#1B5E20",
+                font=("Monospace", 8, "bold"), relief="flat", cursor="hand2"
+            )
+            btn.configure(command=lambda b=btn, v=var: b.configure(text="ON" if v.get() else "OFF", bg="#1B5E20" if v.get() else "#37474F"))
+            btn.grid(row=r_idx, column=1, padx=4, pady=2)
+            tk.Label(body, text=desc, fg="#9EA7B3", bg=pal["panel"], font=("Monospace", 8), anchor="w", padx=6).grid(row=r_idx, column=2, sticky="w", pady=2)
+        def apply_toggles(write_usb=False):
+            self._push_cp_undo()
+            for addr, on_v, off_v, var in t_vars:
+                self.cp_sparse[addr] = on_v if var.get() else off_v
+            if write_usb:
+                port = self.port_var.get().strip()
+                if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+                    messagebox.showerror("No Serial Port", "Connect USB cable with radio ON normally.", parent=dlg)
+                    return
+                try:
+                    import serial
+                    with serial.Serial(port, 115200, timeout=1.5) as ser:
+                        cp_handshake(ser)
+                        cp_key = detect_cp_key(ser)
+                        cp_write_range(ser, 0x9000, 0x9040, bytes(self.cp_sparse), lambda _m: None, cp_key)
+                        ser.write(b"E")
+                    self._cp_append("[SUCCESS] Feature Toggle Matrix written directly to radio (0x9000)!")
+                    messagebox.showinfo("Features Updated", "Feature toggles written to radio! Reboot radio to apply.", parent=dlg)
+                except Exception as ex:
+                    messagebox.showerror("USB Write Error", str(ex), parent=dlg)
+                    return
+            else:
+                self._cp_append("[SUCCESS] Updated Feature Toggle Matrix in memory (0x9000).")
+            (dlg.grab_release(), dlg.destroy())
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14); btns.pack(fill=tk.X)
+        tk.Button(btns, text="Apply & Write to Radio (USB)", command=lambda: apply_toggles(True), bg="#2E7D32", fg="#FFF", relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=(6, 0))
+        tk.Button(btns, text="Apply to Codeplug", command=lambda: apply_toggles(False), bg=pal["entry"], fg=pal["accent"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=6)
+        tk.Button(btns, text="Cancel", command=lambda: (dlg.grab_release(), dlg.destroy()), bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
         dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
