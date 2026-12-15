@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.34.0
+- **Live Serial Monitor & HEX/ASCII Console (`05 // SERIAL CONSOLE`):** Added a built-in serial debug terminal (`9600–115200` baud) with live RX/TX streaming, HEX/ASCII toggle, timestamps, raw hex packet injection, and session log export.
+
 ## What's New in v1.33.0
 - **Classic Baofeng UV-5R / BF-F8HP (128-Channel) Support:** Added native 9600-baud K1 serial EEPROM read/write (`0x0000–0x1800`, preserving `0x1E00+` calibration), Local Repeater lookup, Starter Packs, and Cross-Radio `.IMG` export for classic 128-channel Baofeng UV-5R and BF-F8HP handhelds.
 

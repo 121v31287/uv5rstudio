@@ -2496,11 +2496,14 @@ class UV5RStandaloneStudio:
         self.nb.add(self.tab_flash, text=" 02 // FLASH DECK ")
         self.nb.add(self.tab_cp, text=" 03 // CODEPLUG & CHANNELS ")
         self.nb.add(self.tab_logo, text=" 04 // BOOT LOGO ")
+        self.tab_term = tk.Frame(self.nb, bg="#121212")
+        self.nb.add(self.tab_term, text="  05 // SERIAL CONSOLE  ")
 
         self._build_theme_tab()
         self._build_flash_tab()
         self._build_codeplug_tab()
         self._build_logo_tab()
+        self._build_serial_console_tab()
         self.apply_app_skin(self.ui_skin_var.get(), save=False)
         self._on_variant_change(initial=True)
         self.refresh_ports()
@@ -5344,6 +5347,135 @@ class UV5RStandaloneStudio:
         self.logo_log = tk.Text(mid, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 9), wrap=tk.WORD)
         self.logo_log.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
         self._render_logo_preview()
+
+    def _build_serial_console_tab(self):
+        from tkinter import scrolledtext
+        self.term_ser = None
+        self.term_running = False
+        self.term_banner = tk.Label(
+            self.tab_term,
+            text="LIVE SERIAL MONITOR & HEX/ASCII CONSOLE — Debug K1 Cables, Bootloaders & Custom Firmware Telemetry",
+            bg="#0F141D", fg="#00E5FF", font=("Monospace", 9, "bold"), pady=7
+        )
+        self.term_banner.pack(fill=tk.X, padx=10, pady=(8, 4))
+
+        bar = tk.Frame(self.tab_term, bg="#12161F", padx=8, pady=6, highlightthickness=1, highlightbackground="#0097A7")
+        bar.pack(fill=tk.X, padx=10, pady=2)
+
+        tk.Label(bar, text="PORT:", fg="#00E5FF", bg="#12161F", font=("Monospace", 8, "bold")).pack(side=tk.LEFT)
+        self.term_port_cb = ttk.Combobox(bar, textvariable=self.port_var, width=15, state="readonly")
+        self.term_port_cb.pack(side=tk.LEFT, padx=4)
+        tk.Button(bar, text="Refresh", command=self.refresh_ports).pack(side=tk.LEFT, padx=2)
+
+        tk.Label(bar, text="BAUD:", fg="#00E5FF", bg="#12161F", font=("Monospace", 8, "bold")).pack(side=tk.LEFT, padx=(8, 2))
+        self.term_baud_var = tk.StringVar(value="115200")
+        ttk.Combobox(bar, textvariable=self.term_baud_var, values=["9600", "19200", "38400", "57600", "115200"], width=8, state="readonly").pack(side=tk.LEFT, padx=2)
+
+        self.term_connect_btn = tk.Button(bar, text="Connect", command=self.toggle_serial_console, bg="#2E7D32", fg="#FFF")
+        self.term_connect_btn.pack(side=tk.LEFT, padx=(8, 4))
+
+        self.term_hex_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(bar, text="HEX View", variable=self.term_hex_var, bg="#12161F", fg="#00E5FF", selectcolor="#181E2A").pack(side=tk.LEFT, padx=6)
+        self.term_ts_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(bar, text="Timestamps", variable=self.term_ts_var, bg="#12161F", fg="#00E5FF", selectcolor="#181E2A").pack(side=tk.LEFT, padx=4)
+
+        tk.Button(bar, text="Save Log", command=self.save_serial_console_log).pack(side=tk.RIGHT, padx=2)
+        tk.Button(bar, text="Clear", command=lambda: self.term_log.delete("1.0", tk.END)).pack(side=tk.RIGHT, padx=2)
+
+        self.term_log = scrolledtext.ScrolledText(self.tab_term, bg="#07090C", fg="#00E676", font=("Monospace", 9), height=18)
+        self.term_log.pack(fill=tk.BOTH, expand=True, padx=10, pady=4)
+
+        tx_bar = tk.Frame(self.tab_term, bg="#12161F", padx=8, pady=6, highlightthickness=1, highlightbackground="#181E2A")
+        tx_bar.pack(fill=tk.X, padx=10, pady=(0, 8))
+        tk.Label(tx_bar, text="TX CMD:", fg="#00E5FF", bg="#12161F", font=("Monospace", 8, "bold")).pack(side=tk.LEFT)
+        self.term_tx_var = tk.StringVar()
+        tx_ent = tk.Entry(tx_bar, textvariable=self.term_tx_var, bg="#181E2A", fg="#E6EDF3", insertbackground="#00E5FF", font=("Monospace", 9))
+        tx_ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+        tx_ent.bind("<Return>", lambda _e: self.send_serial_console_tx())
+
+        self.term_tx_hex_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(tx_bar, text="Send as HEX", variable=self.term_tx_hex_var, bg="#12161F", fg="#FFD600", selectcolor="#181E2A").pack(side=tk.LEFT, padx=4)
+        self.term_crlf_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(tx_bar, text="+CR/LF", variable=self.term_crlf_var, bg="#12161F", fg="#00E5FF", selectcolor="#181E2A").pack(side=tk.LEFT, padx=4)
+        tk.Button(tx_bar, text="Send TX", command=self.send_serial_console_tx).pack(side=tk.RIGHT, padx=4)
+    def _term_append(self, text: str):
+        self.term_log.insert(tk.END, text)
+        self.term_log.see(tk.END)
+
+    def toggle_serial_console(self):
+        if self.term_running:
+            self.term_running = False
+            try:
+                if self.term_ser: self.term_ser.close()
+            except Exception: pass
+            self.term_ser = None
+            self.term_connect_btn.configure(text="Connect", bg="#2E7D32", fg="#FFF")
+            self.term_banner.configure(text="SERIAL CONSOLE DISCONNECTED", bg="#0F141D", fg="#00E5FF")
+            self._term_append("\n[DISCONNECTED]\n")
+            return
+
+        port = self.port_var.get().strip()
+        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            messagebox.showerror("No Serial Port", "Select a valid USB serial port first.")
+            return
+        baud = int(self.term_baud_var.get() or 115200)
+        try:
+            import serial
+            self.term_ser = serial.Serial(port, baud, timeout=0.1)
+        except Exception as ex:
+            messagebox.showerror("Serial Open Failed", f"Could not open {port} @ {baud}:\n{ex}")
+            return
+
+        self.term_running = True
+        self.term_connect_btn.configure(text="Disconnect", bg="#B71C1C", fg="#FFF")
+        self.term_banner.configure(text=f"CONNECTED TO {port} @ {baud} BAUD (LIVE RX/TX)", bg="#1B5E20", fg="#FFF")
+        self._term_append(f"[CONNECTED: {port} @ {baud} 8N1]\n")
+
+        def rx_worker():
+            while self.term_running and self.term_ser:
+                try:
+                    data = self.term_ser.read(256)
+                    if data:
+                        ts = f"[{time.strftime('%H:%M:%S')}] " if self.term_ts_var.get() else ""
+                        if self.term_hex_var.get():
+                            line = ts + "RX: " + " ".join(f"{b:02X}" for b in data) + "\n"
+                        else:
+                            txt = data.decode("utf-8", errors="replace")
+                            line = (ts + txt) if (ts and not txt.startswith("\n")) else txt
+                        self.root.after(0, self._term_append, line)
+                except Exception as ex:
+                    if self.term_running:
+                        err_s = str(ex)
+                        self.root.after(0, self._term_append, f"\n[PORT ERROR: {err_s}]\n")
+                        self.root.after(0, self.toggle_serial_console)
+                    break
+
+        threading.Thread(target=rx_worker, daemon=True).start()
+
+    def send_serial_console_tx(self):
+        raw_txt = self.term_tx_var.get()
+        if not raw_txt: return
+        if not (self.term_running and self.term_ser):
+            messagebox.showinfo("Not Connected", "Click 'Connect' on a serial port first.")
+            return
+        try:
+            if self.term_tx_hex_var.get():
+                payload = bytes.fromhex(raw_txt.replace("0x", "").replace(",", " ").strip())
+            else:
+                payload = raw_txt.encode("utf-8") + (b"\r\n" if self.term_crlf_var.get() else b"")
+            self.term_ser.write(payload)
+            ts = f"[{time.strftime('%H:%M:%S')}] " if self.term_ts_var.get() else ""
+            disp = " ".join(f"{b:02X}" for b in payload) if self.term_tx_hex_var.get() else raw_txt
+            self._term_append(f"{ts}TX> {disp}\n")
+            self.term_tx_var.set("")
+        except Exception as ex:
+            messagebox.showerror("TX Error", str(ex))
+
+    def save_serial_console_log(self):
+        out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".log", initialfile=f"serial_log_{time.strftime('%Y%m%d_%H%M%S')}.log", filetypes=[("Serial Log", "*.log *.txt")])
+        if out_p:
+            open(out_p, "w", encoding="utf-8").write(self.term_log.get("1.0", tk.END))
+            messagebox.showinfo("Log Saved", f"Saved serial console log to:\n{os.path.basename(out_p)}")
 
     def _logo_append(self, msg: str):
         self.logo_log.insert(tk.END, msg + "\n")
