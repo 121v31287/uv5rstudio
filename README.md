@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.28.0
+- **Side-by-Side Codeplug Diff / Compare (`Tools ▾`):** Compares your active channel table against any saved `.img` or `.bin` codeplug file and highlights Added, Removed, and Modified channels side-by-side.
+
 ## What's New in v1.27.0
 - **Printable Pocket Field Cheatsheet (`File ▾`):** Exports a clean, print-ready HTML frequency & MM9PDY Zone directory (`@media print` formatted for wallet/field cards and mobile viewing).
 

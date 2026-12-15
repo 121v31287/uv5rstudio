@@ -3018,6 +3018,8 @@ class UV5RStandaloneStudio:
         m_tools.add_command(label="RX-Lock Out-of-Band TX", command=self.lock_out_of_band_tx)
         m_tools.add_command(label="Find & Clean Duplicates", command=self.find_duplicate_channels)
         m_tools.add_command(label="Band-Plan & Offset Audit", command=self.run_bandplan_audit)
+        m_tools.add_separator()
+        m_tools.add_command(label="Compare with Another .IMG...", command=self.open_codeplug_diff_dialog)
 
         m_cfg = make_hud_menu(bar2, "Radio Config ▾")
         m_cfg.add_command(label="Radio Settings (0x9000)...", command=self.open_radio_settings_dialog)
@@ -3250,6 +3252,99 @@ class UV5RStandaloneStudio:
         self._cp_append(f"[SUCCESS] Exported printable field cheatsheet ({len(rows)} ch) -> {os.path.basename(out_p)}")
         if messagebox.askyesno("Cheatsheet Saved", f"Saved printable field cheatsheet to:\n{os.path.basename(out_p)}\n\nOpen it in your web browser now to view or print?"):
             webbrowser.open("file://" + os.path.abspath(out_p))
+
+    def open_codeplug_diff_dialog(self):
+        p = filedialog.askopenfilename(
+            initialdir=STUDIO_DIR,
+            title="Select .IMG or .BIN Codeplug to Compare Against Current Table",
+            filetypes=[("CHIRP Image / Binary", "*.img *.bin"), ("All Files", "*.*")]
+        )
+        if not p:
+            return
+        try:
+            other_sparse = unpack_to_sparse(open(p, "rb").read())
+        except Exception as ex:
+            messagebox.showerror("Compare Failed", f"Could not load file:\n{ex}")
+            return
+
+        max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+        diffs = []
+        added_c = removed_c = mod_c = same_c = 0
+
+        def fmt_ch(r):
+            if not r["Frequency"]:
+                return "(Empty)"
+            tone = r["rToneFreq"] if r["Tone"] == "Tone" else (f"TSQL {r['cToneFreq']}" if r["Tone"] == "TSQL" else (f"D{r['DtcsCode']}{r['DtcsPolarity']}" if r["Tone"] == "DTCS" else "NoTone"))
+            dup = f"{r['Duplex']}{r['Offset']}" if r["Duplex"] in ("+", "-") else (r["Duplex"] or "Simplex")
+            return f"{r['Name'] or '—'} | {r['Frequency']} MHz | {dup} | {tone} | {r['Power']} {r['Mode']}"
+
+        for loc in range(1, max_ch + 1):
+            off = (loc - 1) * 32
+            cur_raw = bytes(self.cp_sparse[off:off + 32])
+            oth_raw = bytes(other_sparse[off:off + 32])
+            cur_r = decode_channel_record(loc, cur_raw)
+            oth_r = decode_channel_record(loc, oth_raw)
+            cur_has = bool(cur_r["Frequency"])
+            oth_has = bool(oth_r["Frequency"])
+            if not cur_has and not oth_has:
+                continue
+            if cur_has and not oth_has:
+                added_c += 1
+                diffs.append((loc, "ADDED", fmt_ch(cur_r), "(Empty)"))
+            elif not cur_has and oth_has:
+                removed_c += 1
+                diffs.append((loc, "REMOVED", "(Empty)", fmt_ch(oth_r)))
+            elif cur_raw != oth_raw:
+                mod_c += 1
+                diffs.append((loc, "MODIFIED", fmt_ch(cur_r), fmt_ch(oth_r)))
+            else:
+                same_c += 1
+
+        if not diffs:
+            messagebox.showinfo("Identical Codeplugs", f"Zero channel differences found between the current table and:\n{os.path.basename(p)} ({same_c} identical channels).")
+            return
+
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title(f"Codeplug Diff vs {os.path.basename(p)}")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(True, True)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14)
+        hdr.pack(fill=tk.X)
+        tk.Label(hdr, text=f"◈ CODEPLUG DIFF // CURRENT TABLE VS. {os.path.basename(p).upper()}", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        summary = f"Added: {added_c}  |  Removed: {removed_c}  |  Modified: {mod_c}  |  Identical: {same_c}"
+        tk.Label(dlg, text=summary, fg="#FFD600", bg=pal["bg"], font=("Monospace", 9, "bold")).pack(anchor="w", padx=12, pady=(8, 4))
+
+        tf = tk.Frame(dlg, bg=pal["bg"])
+        tf.pack(fill=tk.BOTH, expand=True, padx=10, pady=4)
+        dtree = ttk.Treeview(tf, columns=("ch", "status", "cur", "oth"), show="headings", height=15)
+        for cid, lbl, w in [("ch", "Ch", 48), ("status", "Status", 86), ("cur", "Current Studio Table", 340), ("oth", f"File: {os.path.basename(p)}", 340)]:
+            dtree.heading(cid, text=lbl)
+            dtree.column(cid, width=w, anchor="center" if cid in ("ch", "status") else "w")
+        dsb = ttk.Scrollbar(tf, orient="vertical", command=dtree.yview)
+        dtree.configure(yscrollcommand=dsb.set)
+        dtree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        dsb.pack(side=tk.RIGHT, fill=tk.Y)
+
+        for loc, st, c_str, o_str in diffs:
+            dtree.insert("", tk.END, values=(f"{loc:03d}", st, c_str, o_str))
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14)
+        btns.pack(fill=tk.X)
+        tk.Button(btns, text="Close", command=dlg.destroy, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
+
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + max(20, (self.root.winfo_width() - 860) // 2)
+        y = self.root.winfo_rooty() + max(20, (self.root.winfo_height() - 480) // 2)
+        dlg.geometry(f"860x480+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify()
+        dlg.grab_set()
 
     def _cp_append(self, msg: str):
         self.cp_log.insert(tk.END, msg + "\n")
