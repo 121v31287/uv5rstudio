@@ -1611,6 +1611,8 @@ UVK5_XOR = bytes([
 def uvk5_xor_crypt(data: bytes) -> bytes:
     return bytes(b ^ UVK5_XOR[i & 15] for i, b in enumerate(data))
 
+crc16_xmodem = crc16
+
 def uvk5_frame(payload: bytes) -> bytes:
     enc = uvk5_xor_crypt(payload)
     crc = crc16_xmodem(payload)
@@ -1696,60 +1698,127 @@ def td_write_blocks(ser, start: int, end: int, buf: bytes, log_cb):
             log_cb(f"  Tidradio Wrote 0x{addr:04X} / 0x{end:04X}...")
     ser.write(b"E")
 
-def uvk5_flash_firmware(port: str, fw_bytes: bytes, log_cb):
-    import serial
-    if not (1024 <= len(fw_bytes) <= 0xF000):
-        raise ValueError(f"Quansheng UV-K5/K6 firmware size invalid ({len(fw_bytes)} bytes; expected 1KB-60KB .bin).")
-    with serial.Serial(port, 38400, timeout=1.5) as ser:
-        log_cb("Waiting for Quansheng UV-K5/K6 bootloader beacon (Hold PTT + Power ON until flashlight LED stays lit)...")
-        deadline = time.monotonic() + 15.0
-        beacon_ok = False
+def validate_arm_cortex_m_bin(fw_bytes: bytes, max_size: int) -> str:
+    if not (1024 <= len(fw_bytes) <= max_size):
+        raise ValueError(f"Firmware size {len(fw_bytes):,} bytes outside valid range (1,024..{max_size:,}).")
+    sp, reset_vec = struct.unpack_from("<II", fw_bytes, 0)
+    if not (0x20000400 <= sp <= 0x20040000):
+        raise ValueError(f"Invalid ARM stack pointer 0x{sp:08X} (encrypted/packed or wrong MCU).")
+    if reset_vec == 0 or reset_vec == 0xFFFFFFFF or (reset_vec & 1) == 0:
+        raise ValueError(f"Invalid ARM Thumb reset vector 0x{reset_vec:08X}.")
+    return f"ARM Cortex-M0/M3 OK (SP=0x{sp:08X}, Reset=0x{reset_vec:08X})"
+
+class _EmuUVK5Bootloader:
+    def __init__(self):
+        self.rx_q, self.tx_q, self.alive = queue.Queue(), queue.Queue(), True
+        self._buf, self.flash, self.pages_seen = bytearray(), bytearray(), set()
+        threading.Thread(target=self._run, daemon=True).start()
+    def write(self, b: bytes): self.rx_q.put(bytes(b))
+    def read(self, n: int) -> bytes:
+        end = time.monotonic() + 0.5
+        while len(self._buf) < n and time.monotonic() < end and self.alive:
+            try: self._buf.extend(self.tx_q.get(timeout=0.05))
+            except queue.Empty: pass
+        res = bytes(self._buf[:n]); del self._buf[:n]; return res
+    def close(self): self.alive = False
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def _run(self):
+        beacon = b"\x18\x05\x20\x00" + b"UVK5EMU123456789" + b"2.00.06\x00" + b"\x00" * 8
+        self.tx_q.put(uvk5_frame(beacon))
+        while self.alive:
+            try: raw = self.rx_q.get(timeout=0.1)
+            except queue.Empty: continue
+            if len(raw) < 8 or raw[:2] != b"\xAB\xCD" or raw[-2:] != b"\xDC\xBA": continue
+            plen = struct.unpack("<H", raw[2:4])[0]
+            dec = uvk5_xor_crypt(raw[4:4 + plen])
+            if struct.unpack("<H", uvk5_xor_crypt(raw[4 + plen:6 + plen]))[0] != crc16(dec): continue
+            if dec[:2] == b"\x30\x05": self.tx_q.put(uvk5_frame(beacon))
+            elif dec[:2] == b"\x19\x05" and len(dec) == 272:
+                _, _, page_idx, total_pages = struct.unpack_from("<HIHH", dec, 2)
+                if len(self.flash) < total_pages * 256: self.flash = bytearray(b"\xFF" * (total_pages * 256))
+                self.flash[page_idx * 256:(page_idx + 1) * 256] = dec[16:272]
+                self.pages_seen.add(page_idx)
+                self.tx_q.put(uvk5_frame(b"\x1A\x05\x08\x00" + struct.pack("<HH", page_idx, 0) + b"\x00" * 4))
+                if len(self.pages_seen) == total_pages: self.alive = False
+
+def uvk5_flash_firmware(port: str, fw_bytes: bytes, log_cb, emu_radio=None):
+    validate_arm_cortex_m_bin(fw_bytes, 0xF000)
+    ser_ctx = emu_radio if emu_radio is not None else __import__("serial").Serial(port, 38400, timeout=1.5)
+    with ser_ctx as ser:
+        log_cb("Waiting for Quansheng UV-K5/K6 bootloader beacon at 38400 baud...")
+        deadline, beacon_ok = time.monotonic() + 15.0, False
         while time.monotonic() < deadline:
             hdr = ser.read(4)
-            if hdr[:2] == b"\xAB\xCD":
+            if len(hdr) == 4 and hdr[:2] == b"\xAB\xCD":
                 plen = struct.unpack("<H", hdr[2:4])[0]
                 body = ser.read(plen + 4)
-                if uvk5_xor_crypt(body[:plen])[:2] == b"\x18\x05":
-                    beacon_ok = True
-                    break
-        if not beacon_ok:
-            raise IOError("No UV-K5 bootloader beacon detected. Hold [PTT] while turning radio ON.")
-        ser.write(uvk5_frame(b"\x30\x05\x10\x00" + b"0.00.00\x00" + b"\x00" * 8))
+                if len(body) == plen + 4 and uvk5_xor_crypt(body[:plen])[:2] == b"\x18\x05":
+                    beacon_ok = True; break
+        if not beacon_ok: raise IOError("No UV-K5 bootloader beacon detected. Hold [PTT] while powering ON.")
+        ser.write(uvk5_frame(b"\x30\x05\x10\x00" + b"*2.01.23\x00" + b"\x00" * 7))
         uvk5_recv_frame(ser)
         padded = fw_bytes + (b"\xFF" * ((-len(fw_bytes)) % 256))
-        total_pages = len(padded) // 256
+        total_pages, session_ts = len(padded) // 256, int(time.time()) & 0xFFFFFFFF
         for page in range(total_pages):
             chunk = padded[page * 256:(page + 1) * 256]
-            ser.write(uvk5_frame(b"\x19\x05" + struct.pack("<HHBB2x", 264, page, total_pages, 0) + chunk))
+            ser.write(uvk5_frame(b"\x19\x05" + struct.pack("<HIHH4x", 0x010C, session_ts, page, total_pages) + chunk))
             ack = uvk5_recv_frame(ser)
-            if ack[:2] != b"\x1A\x05" or (len(ack) >= 7 and ack[6] != 0):
-                raise IOError(f"Flash page {page + 1}/{total_pages} rejected by UV-K5 bootloader.")
+            if ack[:2] != b"\x1A\x05" or (len(ack) >= 8 and struct.unpack_from("<H", ack, 6)[0] != 0):
+                raise IOError(f"Page {page + 1}/{total_pages} rejected.")
             if page % 16 == 0 or page + 1 == total_pages:
-                log_cb(f"  Flashed page {page + 1} / {total_pages} ({int((page + 1) * 100 / total_pages)}%)...")
+                log_cb(f"  Flashed page {page + 1} / {total_pages}...")
 
-def td_flash_firmware(port: str, fw_bytes: bytes, log_cb):
-    import serial
-    if not (16384 <= len(fw_bytes) <= 0x80000):
-        raise ValueError(f"Tidradio firmware size invalid ({len(fw_bytes)} bytes; expected 16KB-512KB .bin).")
-    with serial.Serial(port, 38400, timeout=1.5) as ser:
-        log_cb("Connecting to Tidradio TD-H3/H8 bootloader over USB-C...")
-        ser.reset_input_buffer()
-        ser.write(b"PROGRAM")
-        if ser.read(1) != b"\x06":
-            raise IOError("Tidradio bootloader did not respond. Hold [PTT] while powering ON with USB-C connected.")
-        ser.write(b"F")
-        if ser.read(1) != b"\x06":
-            raise IOError("Tidradio rejected firmware flash command ('F').")
+class _EmuTDBootloader:
+    def __init__(self):
+        self.rx_q, self.tx_q, self.alive = queue.Queue(), queue.Queue(), True
+        self._buf, self.flash = bytearray(), bytearray()
+        threading.Thread(target=self._run, daemon=True).start()
+    def write(self, b: bytes): self.rx_q.put(bytes(b))
+    def read(self, n: int) -> bytes:
+        end = time.monotonic() + 0.5
+        while len(self._buf) < n and time.monotonic() < end and self.alive:
+            try: self._buf.extend(self.tx_q.get(timeout=0.05))
+            except queue.Empty: pass
+        res = bytes(self._buf[:n]); del self._buf[:n]; return res
+    def close(self): self.alive = False
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def _run(self):
+        self.tx_q.put(b"C")
+        while self.alive:
+            try: pkt = self.rx_q.get(timeout=0.1)
+            except queue.Empty: continue
+            if pkt == b"\x04": self.tx_q.put(b"\x06"); self.alive = False; break
+            if len(pkt) == 133 and pkt[0] == 0x01 and (pkt[1] ^ pkt[2]) == 0xFF:
+                data = pkt[3:131]
+                if struct.unpack(">H", pkt[131:133])[0] == crc16(data):
+                    self.flash.extend(data); self.tx_q.put(b"\x06")
+                else: self.tx_q.put(b"\x15")
+
+def td_flash_firmware(port: str, fw_bytes: bytes, log_cb, emu_radio=None):
+    validate_arm_cortex_m_bin(fw_bytes, 0x80000)
+    ser_ctx = emu_radio if emu_radio is not None else __import__("serial").Serial(port, 115200, timeout=1.5)
+    with ser_ctx as ser:
+        log_cb("Listening at 115200 baud for Tidradio TD-H3/H8 XMODEM-CRC bootloader ('C' beacon)...")
+        deadline, got_c = time.monotonic() + 15.0, False
+        while time.monotonic() < deadline:
+            if ser.read(1) == b"C": got_c = True; break
+        if not got_c: raise IOError("No Tidradio bootloader 'C' beacon detected at 115200 baud. Hold [PTT] while powering ON.")
         padded = fw_bytes + (b"\xFF" * ((-len(fw_bytes)) % 128))
-        total = len(padded)
-        for off in range(0, total, 128):
-            chunk = padded[off:off + 128]
-            ser.write(b"W" + struct.pack(">HB", off >> 7, 128) + chunk)
-            if ser.read(1) != b"\x06":
-                raise IOError(f"Tidradio flash block NAK at offset 0x{off:05X}")
-            if off % 0x2000 == 0 or off + 128 >= total:
-                log_cb(f"  Flashed {min(off + 128, total)} / {total} bytes ({int(min(off + 128, total) * 100 / total)}%)...")
-        ser.write(b"E")
+        total_blks = len(padded) // 128
+        for blk_idx in range(total_blks):
+            blk_num = (blk_idx + 1) & 0xFF
+            chunk = padded[blk_idx * 128:(blk_idx + 1) * 128]
+            pkt = bytes([0x01, blk_num, 0xFF - blk_num]) + chunk + struct.pack(">H", crc16(chunk))
+            for _ in range(3):
+                ser.write(pkt)
+                if ser.read(1) == b"\x06": break
+            else: raise IOError(f"Tidradio XMODEM block {blk_idx + 1}/{total_blks} failed.")
+            if blk_idx % 64 == 0 or blk_idx + 1 == total_blks:
+                log_cb(f"  Flashed block {blk_idx + 1} / {total_blks}...")
+        ser.write(b"\x04")
+        if ser.read(1) != b"\x06": raise IOError("Tidradio bootloader did not ACK EOT.")
 
 # --- Boot Logo Studio Engine (128x128 Little-Endian RGB565, Open-UV5R-Mini "P"/"Q" Protocol) ---
 PIC_W, PIC_H = 128, 128
