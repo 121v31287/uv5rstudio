@@ -2498,12 +2498,15 @@ class UV5RStandaloneStudio:
         self.nb.add(self.tab_logo, text=" 04 // BOOT LOGO ")
         self.tab_term = tk.Frame(self.nb, bg="#121212")
         self.nb.add(self.tab_term, text=" 05 // SERIAL CONSOLE ")
+        self.tab_extra = tk.Frame(self.nb, bg="#121212")
+        self.nb.add(self.tab_extra, text=" 06 // EXTRA TOOLS ")
 
         self._build_theme_tab()
         self._build_flash_tab()
         self._build_codeplug_tab()
         self._build_logo_tab()
         self._build_serial_console_tab()
+        self._build_extra_tools_tab()
         self.apply_app_skin(self.ui_skin_var.get(), save=False)
         self._on_variant_change(initial=True)
         self.refresh_ports()
@@ -3358,9 +3361,6 @@ class UV5RStandaloneStudio:
         m_tools.add_command(label="Band-Plan & Offset Audit", command=self.run_bandplan_audit)
         m_tools.add_separator()
         m_tools.add_command(label="Compare with Another .IMG...", command=self.open_codeplug_diff_dialog)
-        m_tools.add_command(label="Audio CTCSS / 1750Hz / DTMF Tester...", command=self.open_audio_tone_dialog)
-        m_tools.add_command(label="ISS & FM Satellite Doppler Calc...", command=self.open_satellite_doppler_dialog)
-        m_tools.add_command(label="CW / Morse Callsign ID Generator...", command=self.open_morse_cw_dialog)
 
         m_cfg = make_hud_menu(bar2, "Radio Config ▾")
         m_cfg.add_command(label="Radio Settings (0x9000)...", command=self.open_radio_settings_dialog)
@@ -3374,11 +3374,6 @@ class UV5RStandaloneStudio:
         for pname in STARTER_PACKS.keys():
             m_packs.add_command(label=f"Append {pname}", command=lambda n=pname: (self.pack_var.set(n), self.load_starter_pack()))
         self.pack_var = tk.StringVar(value="FRS / GMRS (22 Ch)")
-
-        m_opt = make_hud_menu(bar2, "Optional Features ▾")
-        m_opt.add_command(label="ISS & FM Satellite Doppler (5-Ch Radio Write)...", command=self.open_satellite_doppler_dialog)
-        m_opt.add_command(label="CW / Morse Callsign ID Generator...", command=self.open_morse_cw_dialog)
-        m_opt.add_command(label="PC Audio CTCSS / 1750Hz / DTMF Tester...", command=self.open_audio_tone_dialog)
 
         tk.Button(bar2, text="Undo", command=self.undo_cp_change).pack(side=tk.LEFT, padx=(6, 2))
         tk.Button(bar2, text="Edit", command=self.edit_selected_channel).pack(side=tk.RIGHT, padx=2)
@@ -5823,6 +5818,47 @@ class UV5RStandaloneStudio:
         if out_p:
             open(out_p, "w", encoding="utf-8").write(self.term_log.get("1.0", tk.END))
             messagebox.showinfo("Log Saved", f"Saved serial console log to:\n{os.path.basename(out_p)}")
+
+    def _build_extra_tools_tab(self):
+        self.extra_banner = tk.Label(
+            self.tab_extra,
+            text="FIELD & OPTIONAL UTILITIES — RF Calculators, Audio/CW Generators & Hardware Feature Toggles",
+            bg="#0F141D", fg="#00E5FF", font=("Monospace", 9, "bold"), pady=7
+        )
+        self.extra_banner.pack(fill=tk.X, padx=10, pady=(8, 6))
+
+        wrap = tk.Frame(self.tab_extra, bg="#0A0C10", padx=12, pady=8)
+        wrap.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
+
+        sections = [
+            ("1 // RF & SATELLITE FIELD OPERATIONS", [
+                ("ISS & FM Satellite Doppler", "Generate 5 Doppler-compensated pass channels (AOS -> LOS) & write directly to radio.", self.open_satellite_doppler_dialog),
+                ("Local Repeater Lookup", "Find nearby 2m/70cm repeaters by ZIP or city via HearHam & auto-build a Zone.", self.open_repeater_lookup_dialog),
+                ("Pocket Field Cheatsheet", "Export a printable dark/light HTML channel & zone directory for field use.", self.export_field_cheatsheet_html),
+            ]),
+            ("2 // AUDIO, CW & TONE GENERATORS", [
+                ("CW / Morse Callsign ID", "Generate Morse code audio at 8-35 WPM for practice, beacon ID, or WAV export.", self.open_morse_cw_dialog),
+                ("CTCSS / 1750Hz / DTMF Test", "Play sub-audible PL tones, 1750Hz repeater bursts, or DTMF sequences over PC audio.", self.open_audio_tone_dialog),
+            ]),
+            ("3 // ADVANCED HARDWARE & EEPROM TWEAKS", [
+                ("Feature Toggle Matrix (On/Off)", "Flip hidden radio switches (FM radio, Alarm, NOAA, Voice, Beep, BCL) over USB.", self.open_feature_toggles_dialog),
+                ("Squelch & RF Cal Tuner", "Adjust clamped 0xF000 squelch curves, TX power bias & battery trim with auto-backup.", self.open_calibration_tuner_dialog),
+                ("DTMF / ANI & PTT-ID", "Configure radio ANI ID, PTT-ID mode, tone speed & Up/Down DTMF sequences.", self.open_dtmf_dialog),
+            ]),
+        ]
+
+        for sec_title, cards in sections:
+            box = tk.Frame(wrap, bg="#12161F", padx=12, pady=8, highlightthickness=1, highlightbackground="#0097A7")
+            box.pack(fill=tk.X, pady=5)
+            tk.Label(box, text=sec_title, fg="#00E5FF", bg="#12161F", font=("Monospace", 9, "bold")).pack(anchor="w", pady=(0, 6))
+            row_f = tk.Frame(box, bg="#12161F")
+            row_f.pack(fill=tk.X)
+            for title, desc, cmd in cards:
+                card = tk.Frame(row_f, bg="#181E2A", padx=10, pady=8, highlightthickness=1, highlightbackground="#263238")
+                card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4)
+                tk.Label(card, text=title, fg="#FFD600", bg="#181E2A", font=("Monospace", 9, "bold"), anchor="w").pack(anchor="w")
+                tk.Label(card, text=desc, fg="#E6EDF3", bg="#181E2A", font=("Monospace", 8), justify="left", wraplength=260).pack(anchor="w", pady=(3, 8))
+                tk.Button(card, text="Open Tool ->", command=cmd, bg="#006064", fg="#FFFFFF", relief="flat", padx=8, pady=3, font=("Monospace", 8, "bold"), cursor="hand2").pack(anchor="e")
 
     def _logo_append(self, msg: str):
         self.logo_log.insert(tk.END, msg + "\n")
