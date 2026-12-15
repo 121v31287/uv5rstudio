@@ -3359,6 +3359,8 @@ class UV5RStandaloneStudio:
         m_tools.add_separator()
         m_tools.add_command(label="Compare with Another .IMG...", command=self.open_codeplug_diff_dialog)
         m_tools.add_command(label="Audio CTCSS / 1750Hz / DTMF Tester...", command=self.open_audio_tone_dialog)
+        m_tools.add_command(label="ISS & FM Satellite Doppler Calc...", command=self.open_satellite_doppler_dialog)
+        m_tools.add_command(label="CW / Morse Callsign ID Generator...", command=self.open_morse_cw_dialog)
 
         m_cfg = make_hud_menu(bar2, "Radio Config ▾")
         m_cfg.add_command(label="Radio Settings (0x9000)...", command=self.open_radio_settings_dialog)
@@ -3750,6 +3752,169 @@ class UV5RStandaloneStudio:
         tk.Button(r2, text="Play DTMF", command=play_dtmf, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=10, pady=3, font=("Monospace", 8, "bold")).pack(side=tk.LEFT)
 
         btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14); btns.pack(fill=tk.X)
+        tk.Button(btns, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy()), bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify(); dlg.grab_set()
+
+    def open_satellite_doppler_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("ISS & FM Satellite 5-Step Doppler Channel Generator")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14); hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ ISS & FM SATELLITE 5-STEP DOPPLER CHANNEL GENERATOR", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=16, pady=12); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        sats = {
+            "ISS Cross-Band Repeater (VHF Up / UHF Down)": (145.99000, 437.80000, "67.0", "ISS"),
+            "SO-50 SaudiSat-1C (VHF Up / UHF Down)": (145.85000, 436.79500, "67.0", "SO50"),
+            "AO-91 RadFxSat (UHF Up / VHF Down)": (435.25000, 145.96000, "67.0", "AO91"),
+            "PO-101 Diwata-2B (UHF Up / VHF Down)": (437.50000, 145.90000, "141.3", "PO101"),
+            "ISS APRS Packet (145.825 Simplex)": (145.82500, 145.82500, "", "ISSAPRS"),
+        }
+        sat_var = tk.StringVar(value=list(sats.keys())[0])
+        tk.Label(body, text="Select Satellite / Repeater:", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9)).pack(anchor="w")
+        ttk.Combobox(body, textvariable=sat_var, values=list(sats.keys()), width=46, state="readonly").pack(anchor="w", pady=(2, 8))
+        zone_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(body, text="Auto-create MM9PDY Satellite Pass Zone (0xC000)", variable=zone_var, bg=pal["panel"], fg=pal["accent"], selectcolor=pal["entry"]).pack(anchor="w")
+
+        def generate_sat_channels(_e=None):
+            up_mhz, dn_mhz, pl, tag = sats[sat_var.get()]
+            self._push_cp_undo()
+            max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+            # 5 pass steps: AOS (+10kHz UHF), Early (+5kHz), TCA (0), Late (-5kHz), LOS (-10kHz)
+            steps = [("AOS", 2), ("MID+", 1), ("TCA", 0), ("MID-", -1), ("LOS", -2)]
+            added_locs = []
+            for lbl, mult in steps:
+                rx_f = dn_mhz + (0.005 * mult if dn_mhz > 400 else 0.0015 * mult)
+                tx_f = up_mhz - (0.005 * mult if up_mhz > 400 else 0.0015 * mult)
+                diff = tx_f - rx_f
+                row_d = {
+                    "Name": f"{tag} {lbl}"[:12],
+                    "Frequency": f"{rx_f:.5f}",
+                    "Duplex": "+" if diff > 0.0001 else ("-" if diff < -0.0001 else ""),
+                    "Offset": f"{abs(diff):.6f}" if abs(diff) > 0.0001 else "0.000000",
+                    "Tone": "Tone" if pl else "",
+                    "rToneFreq": pl or "88.5",
+                    "cToneFreq": pl or "88.5",
+                    "Power": "High", "Mode": "FM", "Skip": "S",
+                }
+                for loc in range(1, max_ch + 1):
+                    off = (loc - 1) * 32
+                    if self.cp_sparse[off:off + 4] == b"\xFF\xFF\xFF\xFF":
+                        row_d["Location"] = str(loc)
+                        self.cp_sparse[off:off + 32] = encode_chirp_csv_row(row_d)
+                        added_locs.append(loc)
+                        break
+            if zone_var.get() and added_locs and not VARIANTS[self.current_variant].get("codeplug_only"):
+                zones = decode_zones_block(self.cp_sparse[0xC000:0xD000])
+                if len(zones) < 24:
+                    zones.append((f"SAT {tag}"[:16], added_locs))
+                    self.cp_sparse[0xC000:0xD000] = encode_zones_block(zones)
+                    self.cp_has_zones = True
+            self._refresh_channel_table()
+            self._cp_append(f"[SUCCESS] Added 5 Doppler-compensated channels for {tag} (Ch {added_locs[0]:03d}..{added_locs[-1]:03d}).")
+            (dlg.grab_release(), dlg.destroy())
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14); btns.pack(fill=tk.X)
+        tk.Button(btns, text="Append 5 Pass Channels", command=generate_sat_channels, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=(6, 0))
+        tk.Button(btns, text="Cancel", command=lambda: (dlg.grab_release(), dlg.destroy()), bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify(); dlg.grab_set()
+
+    def open_morse_cw_dialog(self):
+        import math, wave, tempfile, subprocess
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("CW / Morse Code Callsign ID & Practice Generator")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14); hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ CW / MORSE CODE CALLSIGN ID & PRACTICE GENERATOR", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=16, pady=12); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        tk.Label(body, text="Callsign / CW Message:", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9)).pack(anchor="w")
+        msg_var = tk.StringVar(value="DE N0CALL/P K")
+        tk.Entry(body, textvariable=msg_var, width=32, bg=pal["entry"], fg=pal["fg"], insertbackground=pal["accent"], font=("Monospace", 10, "bold")).pack(anchor="w", pady=(2, 8))
+
+        row_p = tk.Frame(body, bg=pal["panel"]); row_p.pack(fill=tk.X, pady=4)
+        tk.Label(row_p, text="Speed (WPM):", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 8)).pack(side=tk.LEFT)
+        wpm_var = tk.IntVar(value=18)
+        tk.Spinbox(row_p, from_=8, to=35, width=4, textvariable=wpm_var, bg=pal["entry"], fg=pal["fg"], font=("Monospace", 9)).pack(side=tk.LEFT, padx=(4, 12))
+        tk.Label(row_p, text="Pitch (Hz):", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 8)).pack(side=tk.LEFT)
+        hz_var = tk.IntVar(value=700)
+        tk.Spinbox(row_p, from_=400, to=1000, increment=50, width=5, textvariable=hz_var, bg=pal["entry"], fg=pal["fg"], font=("Monospace", 9)).pack(side=tk.LEFT, padx=4)
+
+        morse_map = {
+            "A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".", "F": "..-.", "G": "--.", "H": "....",
+            "I": "..", "J": ".---", "K": "-.-", "L": ".-..", "M": "--", "N": "-.", "O": "---", "P": ".--.",
+            "Q": "--.-", "R": ".-.", "S": "...", "T": "-", "U": "..-", "V": "...-", "W": ".--", "X": "-..-",
+            "Y": "-.--", "Z": "--..", "0": "-----", "1": ".----", "2": "..---", "3": "...--", "4": "....-",
+            "5": ".....", "6": "-....", "7": "--...", "8": "---..", "9": "----.", "/": "-..-.", "?": "..--..",
+        }
+
+        def build_cw_wav(out_path: str):
+            sr = 22050
+            dot_n = int(sr * (1.2 / max(5, int(wpm_var.get()))))
+            freq = float(hz_var.get())
+            frames = bytearray()
+            tone_1 = b"".join(struct.pack("<h", int(22000 * math.sin(2 * math.pi * freq * i / sr))) for i in range(dot_n))
+            tone_3 = b"".join(struct.pack("<h", int(22000 * math.sin(2 * math.pi * freq * i / sr))) for i in range(dot_n * 3))
+            sil_1 = b"\x00\x00" * dot_n
+            for word in msg_var.get().upper().split():
+                for ch in word:
+                    code = morse_map.get(ch, "")
+                    for sym in code:
+                        frames.extend(tone_1 if sym == "." else tone_3)
+                        frames.extend(sil_1)
+                    frames.extend(sil_1 * 2)
+                frames.extend(sil_1 * 4)
+            with wave.open(out_path, "wb") as wf:
+                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(bytes(frames))
+
+        def play_cw():
+            tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+            build_cw_wav(tmp.name)
+            def _bg():
+                try:
+                    if sys.platform.startswith("win"):
+                        import winsound; winsound.PlaySound(tmp.name, winsound.SND_FILENAME)
+                    else:
+                        for cmd in (["aplay", "-q", tmp.name], ["paplay", tmp.name]):
+                            try:
+                                if subprocess.run(cmd, check=False).returncode == 0: break
+                            except FileNotFoundError: pass
+                finally:
+                    try: os.unlink(tmp.name)
+                    except OSError: pass
+            threading.Thread(target=_bg, daemon=True).start()
+
+        def save_cw():
+            out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".wav", initialfile="cw_callsign_id.wav", filetypes=[("WAV Audio", "*.wav")], parent=dlg)
+            if out_p:
+                build_cw_wav(out_p)
+                self._cp_append(f"[SUCCESS] Saved CW Morse audio -> {os.path.basename(out_p)}")
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14); btns.pack(fill=tk.X)
+        tk.Button(btns, text="Play CW Audio", command=play_cw, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=10, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.LEFT)
+        tk.Button(btns, text="Export .WAV", command=save_cw, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=10, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.LEFT, padx=6)
         tk.Button(btns, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy()), bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
         dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()

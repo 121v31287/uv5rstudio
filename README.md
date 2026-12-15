@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.36.0
+- **ISS & FM Satellite Doppler Calculator + CW/Morse ID Generator (`Tools ▾`):** Added a 5-step Doppler-compensated satellite pass generator (`ISS Cross-Band`, `SO-50`, `AO-91`, `PO-101`, `ISS APRS`) with automatic MM9PDY Zone creation, plus a WPM/Hz CW Morse Code callsign audio player and `.wav` exporter.
+
 ## What's New in v1.35.0
 - **Serial Console Protocol Macros & PC Audio CTCSS/DTMF Generator:** Added one-click handshake & exit macros (`Mini Handshake`, `Query Ident`, `Classic UV-5R`, `Tidradio`, `Exit Prog`) in Tab 05 (`05 // SERIAL CONSOLE`) plus an `Audio CTCSS / 1750Hz / DTMF Tester` under `Tools ▾`.
 
