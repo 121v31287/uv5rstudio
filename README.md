@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.30.0
+- **Full Bidirectional CTCSS / DCS Tone & Offset Sync for Quansheng & Tidradio:** Added full 50-tone CTCSS and 104-code DTCS encoding/decoding, duplex offset mapping, TX power, bandwidth, and scan flags when reading/writing **Quansheng UV-K5 / K5(8) / K6** and **Tidradio TD-H3 / TD-H8** over USB serial.
+
 ## What's New in v1.29.0
 - **Multi-Radio Theme Studio (Tab 1) & Wayland Window Grab Fix:** Expanded Tab 1 (`01 // THEME STUDIO`) to adapt dynamically across all supported radios—exporting patched `.ufw` themes for **UV-5R Mini / Mini-5**, writing 16-bit RGB565 `nicFW` color palettes directly over USB-C to **Tidradio TD-H3 / TD-H8**, toggling normal/inverted dark LCD mode over USB on **Quansheng UV-K5 / K6**, and exporting RGB565 theme binaries for **UV-17 / UV-21 / UV-25**—plus ensured all modal dialogs release X11/Wayland pointer grabs cleanly on close.
 

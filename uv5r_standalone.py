@@ -1608,6 +1608,98 @@ UVK5_XOR = bytes([
     0x21, 0x35, 0xD5, 0x40, 0x13, 0x03, 0xE9, 0x80,
 ])
 
+CTCSS_TONES = [
+    67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5,
+    94.8, 97.4, 100.0, 103.5, 107.2, 110.9, 114.8, 118.8, 123.0, 127.3,
+    131.8, 136.5, 141.3, 146.2, 151.4, 156.7, 159.8, 162.2, 165.5, 167.9,
+    171.3, 173.8, 177.3, 179.9, 183.5, 186.2, 189.9, 192.8, 196.6, 199.5,
+    203.5, 206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3, 254.1,
+]
+DCS_CODES = [
+    23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74,
+    114, 115, 116, 122, 125, 131, 132, 134, 143, 145, 152, 155, 156, 162, 165, 172,
+    174, 205, 212, 223, 225, 226, 243, 244, 245, 246, 251, 252, 255, 261, 263, 265,
+    266, 271, 274, 306, 311, 315, 325, 331, 332, 343, 346, 351, 356, 364, 365, 371,
+    411, 412, 413, 423, 431, 432, 445, 446, 452, 454, 455, 462, 464, 465, 466, 503,
+    506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627, 631, 632, 654, 662, 664,
+    703, 712, 723, 731, 732, 734, 743, 754,
+]
+
+def encode_uvk5_tones(row: dict) -> tuple:
+    tmode = row.get("Tone", "")
+    flags = 0
+    rx_code = tx_code = 0
+    if tmode == "Tone":
+        try:
+            hz = float(row.get("rToneFreq") or 88.5)
+            idx = min(range(len(CTCSS_TONES)), key=lambda i: abs(CTCSS_TONES[i] - hz)) + 1
+            flags = 1 << 4
+            tx_code = idx
+        except ValueError:
+            pass
+    elif tmode == "TSQL":
+        try:
+            hz = float(row.get("cToneFreq") or 88.5)
+            idx = min(range(len(CTCSS_TONES)), key=lambda i: abs(CTCSS_TONES[i] - hz)) + 1
+            flags = (1 << 4) | 1
+            rx_code = tx_code = idx
+        except ValueError:
+            pass
+    elif tmode == "DTCS":
+        try:
+            dcode = int(row.get("DtcsCode") or 23)
+            idx = (DCS_CODES.index(dcode) + 1) if dcode in DCS_CODES else 1
+            pol = row.get("DtcsPolarity", "NN")
+            rx_t = 3 if pol[0] == "R" else 2
+            tx_t = 3 if pol[1] == "R" else 2
+            flags = (tx_t << 4) | rx_t
+            rx_code = tx_code = idx
+        except ValueError:
+            pass
+    return flags, rx_code, tx_code
+
+def decode_uvk5_tones(tflags: int, rx_code: int, tx_code: int) -> dict:
+    rx_t, tx_t = (tflags & 0x0F), ((tflags >> 4) & 0x0F)
+    out = {"Tone": "", "rToneFreq": "88.5", "cToneFreq": "88.5", "DtcsCode": "023", "DtcsPolarity": "NN"}
+    if rx_t == 1 and 1 <= rx_code <= len(CTCSS_TONES):
+        hz = f"{CTCSS_TONES[rx_code - 1]:.1f}"
+        out.update({"Tone": "TSQL", "rToneFreq": hz, "cToneFreq": hz})
+    elif tx_t == 1 and 1 <= tx_code <= len(CTCSS_TONES):
+        hz = f"{CTCSS_TONES[tx_code - 1]:.1f}"
+        out.update({"Tone": "Tone", "rToneFreq": hz, "cToneFreq": hz})
+    elif (rx_t in (2, 3) or tx_t in (2, 3)) and 1 <= max(rx_code, tx_code) <= len(DCS_CODES):
+        code = max(rx_code, tx_code)
+        pol = ("R" if rx_t == 3 else "N") + ("R" if tx_t == 3 else "N")
+        out.update({"Tone": "DTCS", "DtcsCode": f"{DCS_CODES[code - 1]:03d}", "DtcsPolarity": pol})
+    return out
+
+def encode_td_tone_u16(tmode: str, rtone: str, dtcs: str, pol: str, is_tx: bool) -> int:
+    if tmode == "Tone" and is_tx:
+        return int(round(float(rtone or 88.5) * 10))
+    if tmode == "TSQL":
+        return int(round(float(rtone or 88.5) * 10))
+    if tmode == "DTCS":
+        d = int(dtcs or 23)
+        inv = (pol[1] == "R") if is_tx else (pol[0] == "R")
+        return (0xC000 if inv else 0x8000) | d
+    return 0
+
+def decode_td_tones(rx_u16: int, tx_u16: int) -> dict:
+    out = {"Tone": "", "rToneFreq": "88.5", "cToneFreq": "88.5", "DtcsCode": "023", "DtcsPolarity": "NN"}
+    if 600 <= rx_u16 <= 2600:
+        hz = f"{rx_u16 / 10.0:.1f}"
+        out.update({"Tone": "TSQL", "rToneFreq": hz, "cToneFreq": hz})
+    elif 600 <= tx_u16 <= 2600:
+        hz = f"{tx_u16 / 10.0:.1f}"
+        out.update({"Tone": "Tone", "rToneFreq": hz, "cToneFreq": hz})
+    elif (rx_u16 & 0x8000) or (tx_u16 & 0x8000):
+        val = tx_u16 if (tx_u16 & 0x8000) else rx_u16
+        dcode = val & 0x0FFF
+        p_rx = "R" if (rx_u16 & 0x4000) else "N"
+        p_tx = "R" if (tx_u16 & 0x4000) else "N"
+        out.update({"Tone": "DTCS", "DtcsCode": f"{dcode:03d}", "DtcsPolarity": p_rx + p_tx})
+    return out
+
 def uvk5_xor_crypt(data: bytes) -> bytes:
     return bytes(b ^ UVK5_XOR[i & 15] for i, b in enumerate(data))
 
@@ -4730,8 +4822,7 @@ class UV5RStandaloneStudio:
                             if c_raw[:4] == b"\xFF\xFF\xFF\xFF" or c_raw[:4] == b"\x00\x00\x00\x00":
                                 continue
                             rec = bytearray(b"\x00" * 16 + b"\xFF" * 16)
-                            rec[0:8] = c_raw[0:8]
-                            rec[8:12] = c_raw[8:12]
+                            rec[0:12] = c_raw[0:12]
                             rec[14] = c_raw[12] & 0x03
                             rec[15] = ((c_raw[13] & 0x01) << 1) | ((0 if (c_raw[13] & 0x04) else 1) << 5)
                             rec[20:32] = n_raw.split(b"\xFF")[0].split(b"\x00")[0][:12].ljust(12, b"\xFF")
@@ -4754,11 +4845,21 @@ class UV5RStandaloneStudio:
                             rx_u32, tx_u32 = struct.unpack_from("<II", c_raw, 0)
                             if rx_u32 == 0xFFFFFFFF or rx_u32 == 0:
                                 continue
-                            rec = bytearray(b"\x00" * 16 + b"\xFF" * 16)
-                            rec[0:4] = hz_to_lbcd(rx_u32 * 10)
-                            rec[4:8] = hz_to_lbcd(tx_u32 * 10)
-                            rec[20:32] = n_raw.split(b"\xFF")[0].split(b"\x00")[0][:12].ljust(12, b"\xFF")
-                            buf[idx * 32:(idx + 1) * 32] = rec
+                            rx_c, tx_c, tflags, mflags = c_raw[8], c_raw[9], c_raw[10], c_raw[11]
+                            dup_id = tflags & 0x03
+                            tx_hz = rx_u32 * 10 + (tx_u32 * 10 if dup_id == 1 else (-tx_u32 * 10 if dup_id == 2 else 0))
+                            tones = decode_uvk5_tones(tflags >> 4, rx_c, tx_c)
+                            pwr_s = ["Low", "Mid", "High"][(mflags >> 2) & 0x03] if ((mflags >> 2) & 0x03) < 3 else "High"
+                            mode_s = "NFM" if ((mflags >> 1) & 1) else "FM"
+                            scan_s = "" if (raw_k5[0x0D60 + idx] & 0x80) else "S"
+                            nm = n_raw.split(b"\xFF")[0].split(b"\x00")[0].decode("latin1", errors="ignore")[:12]
+                            row_d = {
+                                "Location": str(idx + 1), "Name": nm, "Frequency": f"{(rx_u32 * 10) / 1e6:.5f}",
+                                "Duplex": "+" if dup_id == 1 else ("-" if dup_id == 2 else ""),
+                                "Offset": f"{(tx_u32 * 10) / 1e6:.6f}" if dup_id in (1, 2) else "0.000000",
+                                "Power": pwr_s, "Mode": mode_s, "Skip": scan_s, **tones
+                            }
+                            buf[idx * 32:(idx + 1) * 32] = encode_chirp_csv_row(row_d)
                     self.cp_sparse = buf
                     self.cp_has_zones = False
                     self.root.after(0, self._refresh_channel_table)
@@ -4819,8 +4920,7 @@ class UV5RStandaloneStudio:
                                 td_buf[n_off:n_off + 16] = b"\xFF" * 16
                                 continue
                             c_new = bytearray(b"\x00" * 16)
-                            c_new[0:8] = s_rec[0:8]
-                            c_new[8:12] = s_rec[8:12]
+                            c_new[0:12] = s_rec[0:12]
                             c_new[12] = s_rec[14] & 0x03
                             wide = (s_rec[15] >> 1) & 1
                             scan = (s_rec[15] >> 5) & 1
@@ -4853,7 +4953,9 @@ class UV5RStandaloneStudio:
                             pwr_flag = 2 if row["Power"] == "High" else (1 if row["Power"] == "Mid" else 0)
                             bw_flag = 1 if row["Mode"] == "NFM" else 0
                             flags = (pwr_flag << 2) | (bw_flag << 1)
-                            struct.pack_into("<IIBBBB4s", k5_buf, c_off, rx_u32, off_u32, 0, 0, dup_flag, flags, b"\x00\x00\x00\x00")
+                            t_byte, rx_c, tx_c = encode_uvk5_tones(row)
+                            tflags = ((t_byte & 0x0F) << 4) | (dup_flag & 0x03)
+                            struct.pack_into("<IIBBBB4s", k5_buf, c_off, rx_u32, off_u32, rx_c, tx_c, tflags, flags, b"\x00\x00\x00\x00")
                             k5_buf[n_off:n_off + 16] = row["Name"].encode("ascii", errors="ignore")[:16].ljust(16, b"\x00")
                             k5_buf[0x0D60 + idx] = (0 if row["Frequency"].startswith("1") else 4) | (0x80 if row["Skip"] != "S" else 0)
                         uvk5_write_eeprom(ser, 0x0000, 0x1E00, bytes(k5_buf), lambda m: self.root.after(0, self._cp_append, m))
