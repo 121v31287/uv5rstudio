@@ -2205,6 +2205,39 @@ def encode_dtmf_bytes(text: str, max_len: int) -> bytes:
         out[i] = DTMF_ALPHABET.index(c)
     return bytes(out)
 
+def rgb888_to_565(hex_color: str) -> int:
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+
+def td_write_nicfw_theme(port: str, slot_colors: list, log_cb):
+    """Write RGB565 color theme slots into Tidradio TD-H3/H8 nicFW EEPROM region (0x1D00)."""
+    import serial
+    # Map Studio's 17 slot colors into nicFW's 16-entry RGB565 palette (bg, status, vfo_a, vfo_b, text, accent, etc.)
+    indices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    pal_bytes = b"".join(struct.pack("<H", rgb888_to_565(slot_colors[i % len(slot_colors)])) for i in indices)
+    with serial.Serial(port, 38400, timeout=1.5) as ser:
+        ident = td_handshake(ser)
+        log_cb(f"Connected to Tidradio ({ident}) over USB-C! Reading 0x1D00 theme block...")
+        blk = td_read_blocks(ser, 0x1D00, 0x1D20, lambda _m: None)
+        blk[0:32] = pal_bytes
+        td_handshake(ser)
+        td_write_blocks(ser, 0x1D00, 0x1D20, bytes(blk), log_cb)
+
+def uvk5_write_display_theme(port: str, slot_colors: list, log_cb):
+    """Write LCD contrast & normal/inverted dark mode to Quansheng UV-K5/K6 EEPROM (0x0E70)."""
+    import serial
+    bg_hex = slot_colors[0].lstrip("#")
+    r, g, b = int(bg_hex[0:2], 16), int(bg_hex[2:4], 16), int(bg_hex[4:6], 16)
+    luma = (r * 299 + g * 587 + b * 114) // 1000
+    invert_dark = 1 if luma < 110 else 0
+    with serial.Serial(port, 38400, timeout=1.5) as ser:
+        fw_ver = uvk5_handshake(ser)
+        log_cb(f"Connected to Quansheng UV-K5/K6 ({fw_ver})! Updating display mode ({'Inverted Dark LCD' if invert_dark else 'Normal Light LCD'})...")
+        cfg_blk = uvk5_read_eeprom(ser, 0x0E70, 0x0E90, lambda _m: None)
+        cfg_blk[0x0E] = invert_dark  # F4HWN/Egzumer display inversion flag
+        uvk5_write_eeprom(ser, 0x0E70, 0x0E90, bytes(cfg_blk), log_cb)
+
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2451,8 +2484,8 @@ class UV5RStandaloneStudio:
         close_btn.bind("<Enter>", lambda _e: close_btn.configure(bg=pal["tab"], fg="#FFFFFF"))
         close_btn.bind("<Leave>", lambda _e: close_btn.configure(bg=pal["entry"], fg=pal["accent"]))
 
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
-        dlg.bind("<Return>", lambda _e: dlg.destroy())
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
+        dlg.bind("<Return>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
@@ -2476,9 +2509,19 @@ class UV5RStandaloneStudio:
                     self.banner.configure(text="FIRMWARE FLASH LOCKED — Codeplug-Only Radio Selected (Use Tab 3)", bg="#424242", fg="#FFF")
                 if hasattr(self, "nb") and hasattr(self, "tab_cp"):
                     self.nb.select(self.tab_cp)
+            if hasattr(self, "theme_export_btn"):
+                p = cfg.get("proto")
+                if p == "tidradio":
+                    self.theme_export_btn.configure(text="Write Theme to TD-H3/H8 (USB-C) ->")
+                elif p == "uvk5":
+                    self.theme_export_btn.configure(text="Write LCD Theme to UV-K5 (USB) ->")
+                else:
+                    self.theme_export_btn.configure(text="Export RGB565 Theme Pack (.BIN) ->")
             if hasattr(self, "ch_tree"):
                 self._refresh_channel_table()
             return
+        if hasattr(self, "theme_export_btn"):
+            self.theme_export_btn.configure(text="Export & Send to Flasher ->")
         patch_path = cfg["patch"] if os.path.exists(cfg["patch"]) else cfg["alt_patch"]
         self.stock_var.set(cfg["stock"])
         self.patch_var.set(patch_path)
@@ -2505,7 +2548,8 @@ class UV5RStandaloneStudio:
         ttk.Combobox(top, textvariable=self.preset_var, values=list(PRESET_THEMES.keys()), state="readonly", width=15).pack(side=tk.LEFT, padx=(8, 2))
         tk.Button(top, text="Apply", command=self.apply_selected_preset, bg="#4A148C", fg="white", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=2)
         tk.Button(top, text="Fill All 6", command=self.fill_all_six_presets, bg="#283593", fg="white", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=4)
-        tk.Button(top, text="Export & Send to Flasher ->", command=self.export_and_send, bg="#7B1FA2", fg="white", font=("Sans", 10, "bold")).pack(side=tk.RIGHT, padx=4)
+        self.theme_export_btn = tk.Button(top, text="Export & Send to Flasher ->", command=self.export_and_send, bg="#7B1FA2", fg="white", font=("Sans", 10, "bold"))
+        self.theme_export_btn.pack(side=tk.RIGHT, padx=4)
 
         quick = tk.LabelFrame(self.tab_theme, text=" Linked Channel-Mode Groups (Updates All Related Indices Together) ", fg="#CE93D8", bg="#181818", padx=10, pady=6, font=("Sans", 9, "bold"))
         quick.pack(fill=tk.X, padx=10, pady=(6, 0))
@@ -2676,6 +2720,46 @@ class UV5RStandaloneStudio:
             messagebox.showerror("Load Error", str(e))
 
     def export_and_send(self):
+        cfg = VARIANTS[self.current_variant]
+        slot_idx = self.slot_names.index(self.slot_var.get())
+        colors = self.slots[slot_idx]
+        if cfg.get("codeplug_only"):
+            proto = cfg.get("proto")
+            if proto in ("tidradio", "uvk5"):
+                port = self.port_var.get().strip()
+                if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+                    messagebox.showerror("No Serial Port", f"Connect USB cable to your {cfg['label']} (powered ON normally) and click Refresh Ports.")
+                    return
+                if not messagebox.askyesno("Write Display Theme", f"Write active '{self.slot_var.get()}' display theme directly to {cfg['label']} on {port}?"):
+                    return
+                def theme_worker():
+                    self.is_running = True
+                    try:
+                        if proto == "tidradio":
+                            td_write_nicfw_theme(port, colors, lambda _m: None)
+                        else:
+                            uvk5_write_display_theme(port, colors, lambda _m: None)
+                        self.root.after(0, self.root.bell)
+                        self.root.after(0, lambda: messagebox.showinfo("Theme Applied", f"Display theme written to {cfg['label']}! Reboot radio to see changes."))
+                    except Exception as ex:
+                        err_s = str(ex)
+                        self.root.after(0, lambda m=err_s: messagebox.showerror("Theme Write Error", m))
+                    finally:
+                        self.is_running = False
+                threading.Thread(target=theme_worker, daemon=True).start()
+                return
+            out_p = filedialog.asksaveasfilename(
+                initialdir=STUDIO_DIR, defaultextension=".bin",
+                initialfile=f"theme_{self.current_variant}_{self.slot_var.get().lower().replace(' ', '_')}.bin",
+                filetypes=[("RGB565 Theme Binary", "*.bin")]
+            )
+            if not out_p:
+                return
+            pal_bytes = b"".join(struct.pack("<H", rgb888_to_565(c)) for c in colors)
+            open(out_p, "wb").write(pal_bytes)
+            messagebox.showinfo("Theme Pack Saved", f"Saved 16-bit RGB565 theme palette ({len(pal_bytes)} bytes) for {cfg['label']}:\n\n{os.path.basename(out_p)}")
+            return
+
         stock_p, patch_p = self.stock_var.get().strip(), self.patch_var.get().strip()
         if not os.path.exists(stock_p) or not os.path.exists(patch_p):
             messagebox.showerror("Missing Files", f"Select valid Stock .ufw and MM9PDY .patch.json for {self.current_variant} first.")
@@ -3233,7 +3317,7 @@ class UV5RStandaloneStudio:
             conv[0xA000:0xA1C0] = self.cp_sparse[0xA000:0xA1C0]
             open(out_p, "wb").write(pack_chirp_img(conv, rclass, model))
             self._cp_append(f"[SUCCESS] Exported cross-radio codeplug for {model} -> {os.path.basename(out_p)}")
-            dlg.destroy()
+            (dlg.grab_release(), dlg.destroy())
 
         btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14)
         btns.pack(fill=tk.X)
@@ -3241,7 +3325,7 @@ class UV5RStandaloneStudio:
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg=pal["entry"], fg=pal["fg"], relief="flat", bd=0, padx=12, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=6)
 
         dlg.bind("<Return>", do_export)
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
@@ -3407,7 +3491,7 @@ class UV5RStandaloneStudio:
         btns.pack(fill=tk.X)
         tk.Button(btns, text="Close", command=dlg.destroy, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
 
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + max(20, (self.root.winfo_width() - 860) // 2)
         y = self.root.winfo_rooty() + max(20, (self.root.winfo_height() - 480) // 2)
@@ -3531,7 +3615,7 @@ class UV5RStandaloneStudio:
             for off, cb in combos:
                 self.cp_sparse[base + off] = cb.current()
             self._cp_append("[SUCCESS] Updated Radio Settings (0x9000). Click '2. Write to Radio' or 'Save .IMG' to apply.")
-            dlg.destroy()
+            (dlg.grab_release(), dlg.destroy())
 
         band_row = (len(specs) + 1) // 2
         tk.Label(dlg, text="VFO Band Limits (0x9028):", fg="#80DEEA", bg="#1A1A1A", font=("Monospace", 9, "bold")).grid(row=band_row, column=0, sticky="w", padx=(14, 6), pady=6)
@@ -3625,7 +3709,7 @@ class UV5RStandaloneStudio:
             self.cp_has_zones = True
             self.cp_zones_var.set(True)
             self._cp_append(f"[SUCCESS] Packed {len(zlist)} MM9PDY Zones with CRC-16/XMODEM at 0xC000.")
-            dlg.destroy()
+            (dlg.grab_release(), dlg.destroy())
 
         btns = tk.Frame(dlg, bg="#1A1A1A")
         btns.grid(row=15, column=0, columnspan=3, pady=10)
@@ -3687,7 +3771,7 @@ class UV5RStandaloneStudio:
             self.cp_sparse[up_base:up_base + 16] = encode_dtmf_bytes(up_var.get(), 16)
             self.cp_sparse[dn_base:dn_base + 16] = encode_dtmf_bytes(dn_var.get(), 16)
             self._cp_append("[SUCCESS] Updated DTMF / ANI & PTT-ID settings (0xA000-0xA19F).")
-            dlg.destroy()
+            (dlg.grab_release(), dlg.destroy())
 
         btns = tk.Frame(dlg, bg="#1A1A1A")
         btns.grid(row=6, column=0, columnspan=2, pady=12)
@@ -3941,7 +4025,7 @@ class UV5RStandaloneStudio:
         btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14)
         btns.pack(fill=tk.X)
         tk.Button(btns, text="Close", command=dlg.destroy, bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
@@ -4010,7 +4094,7 @@ class UV5RStandaloneStudio:
                 if self.ch_tree.exists(str(loc)):
                     self.ch_tree.selection_set(str(loc))
                 self._cp_append(f"Updated Channel {loc:03d}: {updated['Frequency']} MHz ({updated['Name']})")
-                dlg.destroy()
+                (dlg.grab_release(), dlg.destroy())
             except Exception as e:
                 messagebox.showerror("Invalid Channel Data", str(e), parent=dlg)
 
@@ -4020,7 +4104,7 @@ class UV5RStandaloneStudio:
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=12).pack(side=tk.LEFT, padx=6)
 
         dlg.bind("<Return>", save_ch)
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
 
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_width()) // 2
@@ -4115,7 +4199,7 @@ class UV5RStandaloneStudio:
             self._refresh_channel_table()
             z_note = f" + remapped {remapped_zones} Zone(s)" if remapped_zones else ""
             self._cp_append(f"[SUCCESS] Organized {len(entries)} channel(s) into Ch 001-{len(entries):03d} ({m}){z_note}.")
-            dlg.destroy()
+            (dlg.grab_release(), dlg.destroy())
 
         btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14)
         btns.pack(fill=tk.X)
@@ -4123,7 +4207,7 @@ class UV5RStandaloneStudio:
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg=pal["entry"], fg=pal["fg"], relief="flat", bd=0, padx=12, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=6)
 
         dlg.bind("<Return>", run_organize)
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
@@ -4326,7 +4410,7 @@ class UV5RStandaloneStudio:
                 self.cp_zones_var.set(True)
             self._refresh_channel_table()
             self._cp_append(f"[SUCCESS] Appended {len(added_locs)} repeater(s) starting at Ch {start_loc:03d}" + (f" + created Zone '{zname}'." if mk_zone_var.get() else "."))
-            dlg.destroy()
+            (dlg.grab_release(), dlg.destroy())
 
         tk.Button(ctrl, text="Search", command=do_search, bg=pal["entry"], fg=pal["accent"], relief="flat", bd=0, padx=10, pady=3, cursor="hand2", highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 8, "bold")).grid(row=0, column=6, padx=(8, 0))
         foot = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=12)
@@ -4336,7 +4420,7 @@ class UV5RStandaloneStudio:
         tk.Button(foot, text="Close", command=dlg.destroy, bg=pal["entry"], fg=pal["fg"], relief="flat", bd=0, padx=10, pady=4, cursor="hand2", highlightthickness=1, highlightbackground=pal["tab"], font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=6)
 
         loc_ent.bind("<Return>", do_search)
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
@@ -4514,7 +4598,7 @@ class UV5RStandaloneStudio:
                     if self.ch_tree.exists(item):
                         self.ch_tree.selection_add(item)
                 self._cp_append(f"[SUCCESS] Bulk-updated {changed} channel(s).")
-                dlg.destroy()
+                (dlg.grab_release(), dlg.destroy())
             except Exception as e:
                 messagebox.showerror("Bulk Edit Error", str(e), parent=dlg)
         btns = tk.Frame(dlg, bg="#1A1A1A")
@@ -4522,7 +4606,7 @@ class UV5RStandaloneStudio:
         tk.Button(btns, text="Apply", command=apply_bulk, bg="#2E7D32", fg="#FFF", font=("Sans", 9, "bold"), padx=12).pack(side=tk.LEFT, padx=6)
         tk.Button(btns, text="Cancel", command=dlg.destroy, bg="#424242", fg="#FFF", padx=12).pack(side=tk.LEFT, padx=6)
         dlg.bind("<Return>", apply_bulk)
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()
         dlg.deiconify()
         dlg.grab_set()
@@ -5270,11 +5354,11 @@ if __name__ == "__main__":
 
             def accept(_e=None):
                 res["ok"] = True
-                dlg.destroy()
+                (dlg.grab_release(), dlg.destroy())
 
             def decline(_e=None):
                 res["ok"] = False
-                dlg.destroy()
+                (dlg.grab_release(), dlg.destroy())
 
             b_acc = tk.Button(
                 btns, text="[ I ACCEPT & CONTINUE ]", command=accept,
