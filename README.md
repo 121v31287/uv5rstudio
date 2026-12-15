@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.31.0
+- **Multi-Radio Boot Logo Studio (Tab 4):** Expanded Tab 4 (`04 // BOOT LOGO`) to support **Quansheng UV-K5 / K5(8) / K6** (`128x64` 1-bit monochrome LCD boot bitmap written directly over USB to `0x1A00`, including Clear Logo) and **Tidradio TD-H3 / TD-H8** (`160x128` RGB565 splash screen `.bin` export), alongside **UV-5R Mini** (`128x128` RGB565).
+
 ## What's New in v1.30.0
 - **Full Bidirectional CTCSS / DCS Tone & Offset Sync for Quansheng & Tidradio:** Added full 50-tone CTCSS and 104-code DTCS encoding/decoding, duplex offset mapping, TX power, bandwidth, and scan flags when reading/writing **Quansheng UV-K5 / K5(8) / K6** and **Tidradio TD-H3 / TD-H8** over USB serial.
 

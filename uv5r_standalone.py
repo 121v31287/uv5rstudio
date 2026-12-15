@@ -2330,6 +2330,40 @@ def uvk5_write_display_theme(port: str, slot_colors: list, log_cb):
         cfg_blk[0x0E] = invert_dark  # F4HWN/Egzumer display inversion flag
         uvk5_write_eeprom(ser, 0x0E70, 0x0E90, bytes(cfg_blk), log_cb)
 
+def rgb565_128_to_uvk5_128x64(buf_128x128: bytes) -> bytes:
+    """Convert 128x128 RGB565 buffer into Quansheng UV-K5/K6 128x64 1-bit paged LCD bitmap (1,024 bytes)."""
+    out = bytearray(1024)
+    for page in range(8):
+        for x in range(128):
+            byte_val = 0
+            for bit in range(8):
+                y = (page * 8 + bit) * 2
+                px = struct.unpack_from("<H", buf_128x128, (y * 128 + x) * 2)[0]
+                r = ((px >> 11) & 0x1F) * 255 // 31
+                g = ((px >> 5) & 0x3F) * 255 // 63
+                b = (px & 0x1F) * 255 // 31
+                luma = (r * 299 + g * 587 + b * 114) // 1000
+                if luma >= 128:
+                    byte_val |= (1 << bit)
+            out[page * 128 + x] = byte_val
+    return bytes(out)
+
+def rgb565_128_to_td_160x128(buf_128x128: bytes) -> bytes:
+    """Scale 128x128 RGB565 buffer horizontally to Tidradio TD-H3/H8 160x128 RGB565 (40,960 bytes)."""
+    out = bytearray(160 * 128 * 2)
+    for y in range(128):
+        for x in range(160):
+            sx = min(127, (x * 128) // 160)
+            out[(y * 160 + x) * 2:(y * 160 + x) * 2 + 2] = buf_128x128[(y * 128 + sx) * 2:(y * 128 + sx) * 2 + 2]
+    return bytes(out)
+
+def uvk5_write_boot_logo(port: str, logo_1024: bytes, log_cb):
+    import serial
+    with serial.Serial(port, 38400, timeout=1.5) as ser:
+        fw_ver = uvk5_handshake(ser)
+        log_cb(f"Connected to Quansheng UV-K5/K6 ({fw_ver})! Writing 128x64 boot logo to 0x1A00...")
+        uvk5_write_eeprom(ser, 0x1A00, 0x1E00, logo_1024, log_cb)
+
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2609,11 +2643,21 @@ class UV5RStandaloneStudio:
                     self.theme_export_btn.configure(text="Write LCD Theme to UV-K5 (USB) ->")
                 else:
                     self.theme_export_btn.configure(text="Export RGB565 Theme Pack (.BIN) ->")
+            if hasattr(self, "logo_banner"):
+                p = cfg.get("proto")
+                if p == "uvk5":
+                    self.logo_banner.configure(text="BOOT LOGO STUDIO (128x64 1-Bit Monochrome LCD) — Quansheng UV-K5/K6 38400 Baud (0x1A00)")
+                elif p == "tidradio":
+                    self.logo_banner.configure(text="BOOT LOGO STUDIO (160x128 RGB565 Splash) — Tidradio TD-H3/H8 (Export .BIN / nicFW)")
+                else:
+                    self.logo_banner.configure(text="BOOT LOGO STUDIO (128x128 RGB565) — UV-17/21/25 Export Mode")
             if hasattr(self, "ch_tree"):
                 self._refresh_channel_table()
             return
         if hasattr(self, "theme_export_btn"):
             self.theme_export_btn.configure(text="Export & Send to Flasher ->")
+        if hasattr(self, "logo_banner"):
+            self.logo_banner.configure(text="BOOT LOGO STUDIO (128x128 RGB565) — Normal Mode 115200 Baud (Open-UV5R-Mini Firmware)")
         patch_path = cfg["patch"] if os.path.exists(cfg["patch"]) else cfg["alt_patch"]
         self.stock_var.set(cfg["stock"])
         self.patch_var.set(patch_path)
@@ -5175,6 +5219,16 @@ class UV5RStandaloneStudio:
             messagebox.showerror("Image Error", f"Could not load image:\n{e}\n\nTip: Install Pillow ('pip install pillow') for JPG/BMP support.")
 
     def save_logo_bin(self):
+        p_type = VARIANTS[self.current_variant].get("proto")
+        if p_type in ("uvk5", "tidradio"):
+            ext_lbl = "128x64 1-bit UV-K5" if p_type == "uvk5" else "160x128 RGB565 Tidradio"
+            out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile=f"boot_logo_{self.current_variant}.bin", filetypes=[(f"{ext_lbl} Logo Binary", "*.bin")])
+            if not out_p: return
+            payload = rgb565_128_to_uvk5_128x64(self.logo_buf) if p_type == "uvk5" else rgb565_128_to_td_160x128(self.logo_buf)
+            open(out_p, "wb").write(payload)
+            self._logo_append(f"[SUCCESS] Saved {ext_lbl} logo ({len(payload):,} bytes) -> {os.path.basename(out_p)}")
+            return
+
         p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile="boot-picture.bin", filetypes=[("RGB565 Binary", "*.bin")])
         if p:
             open(p, "wb").write(self.logo_pix)
@@ -5223,6 +5277,35 @@ class UV5RStandaloneStudio:
         self.upload_logo_to_radio(is_clear=True)
 
     def upload_logo_to_radio(self, is_clear=False):
+        cfg = VARIANTS[self.current_variant]
+        p_type = cfg.get("proto")
+        if p_type == "uvk5":
+            if self.is_running: return
+            port = self.port_var.get().strip()
+            if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+                messagebox.showerror("No Serial Port", "Connect USB cable with UV-K5/K6 powered ON normally.")
+                return
+            logo_1k = (b"\x00" * 1024) if is_clear else rgb565_128_to_uvk5_128x64(self.logo_buf)
+            self.logo_banner.configure(text=f"{'CLEARING' if is_clear else 'UPLOADING'} 128x64 LOGO ON QUANSHENG ({port})...", bg="#E65100", fg="#FFF")
+            def k5_logo_worker():
+                self.is_running = True
+                try:
+                    uvk5_write_boot_logo(port, logo_1k, lambda m: self.root.after(0, self._logo_append, m))
+                    self.root.after(0, self.root.bell)
+                    self.root.after(0, self._logo_append, f"[SUCCESS] 128x64 Boot Logo {'cleared' if is_clear else 'written'} on Quansheng UV-K5/K6 (0x1A00)!")
+                    self.root.after(0, lambda: self.logo_banner.configure(text="UV-K5 LOGO UPDATE COMPLETE — Reboot Radio!", bg="#2E7D32", fg="#FFF"))
+                except Exception as ex:
+                    err_s = str(ex)
+                    self.root.after(0, self._logo_append, f"[ERROR] {err_s}")
+                    self.root.after(0, lambda: self.logo_banner.configure(text="UV-K5 LOGO UPLOAD FAILED", bg="#B71C1C", fg="#FFF"))
+                finally:
+                    self.is_running = False
+            threading.Thread(target=k5_logo_worker, daemon=True).start()
+            return
+        elif cfg.get("codeplug_only"):
+            messagebox.showinfo("Export .BIN Logo", f"For {cfg['label']}, click 'Save .BIN' to export the formatted splash screen binary for flashing.")
+            return
+
         if self.is_running: return
         port = self.port_var.get().strip()
         if not (port.startswith("/dev/") or port.upper().startswith("COM")):
