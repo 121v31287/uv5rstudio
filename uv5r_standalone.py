@@ -1424,6 +1424,14 @@ VARIANTS = {
         "chirp_rclass": "TDH8",
         "chirp_model": "TD-H8",
     },
+    "uv5r_classic": {
+        "label": "Baofeng UV-5R / BF-F8HP (128 Ch)",
+        "codeplug_only": True,
+        "proto": "uv5r_classic",
+        "max_channels": 128,
+        "chirp_rclass": "UV5R",
+        "chirp_model": "UV-5R",
+    },
 }
 
 COLOR_LABELS = [
@@ -2363,6 +2371,44 @@ def uvk5_write_boot_logo(port: str, logo_1024: bytes, log_cb):
         fw_ver = uvk5_handshake(ser)
         log_cb(f"Connected to Quansheng UV-K5/K6 ({fw_ver})! Writing 128x64 boot logo to 0x1A00...")
         uvk5_write_eeprom(ser, 0x1A00, 0x1E00, logo_1024, log_cb)
+
+# --- Baofeng UV-5R / BF-F8HP Classic 128-Ch Serial Engine (9600 8N1) ---
+def uv5r_classic_handshake(ser) -> str:
+    ser.reset_input_buffer()
+    ser.write(b"\x50\xBB\xFF\x20\x12\x07\x25")
+    if ser.read(1) != b"\x06":
+        raise IOError("Classic UV-5R/BF-F8HP handshake failed (ensure radio is ON normally at 9600 baud).")
+    ser.write(b"\x02")
+    ident = ser.read(8)
+    ser.write(b"\x06")
+    if ser.read(1) != b"\x06":
+        raise IOError("Classic UV-5R ACK failed.")
+    return ident.decode("ascii", errors="replace").strip() or "UV-5R/BF-F8HP"
+
+def uv5r_classic_read(ser, start: int, end: int, log_cb) -> bytearray:
+    out = bytearray(end - start)
+    for addr in range(start, end, 0x40):
+        ser.write(b"S" + struct.pack(">HB", addr, 0x40))
+        hdr = ser.read(4)
+        data = ser.read(0x40)
+        if len(hdr) != 4 or hdr[0:1] != b"X" or len(data) != 0x40:
+            raise IOError(f"Classic UV-5R read error at 0x{addr:04X}")
+        ser.write(b"\x06")
+        if ser.read(1) != b"\x06":
+            raise IOError(f"Classic UV-5R read ACK error at 0x{addr:04X}")
+        out[addr - start:addr - start + 0x40] = data
+        if addr % 0x400 == 0:
+            log_cb(f"  UV-5R Classic Read 0x{addr:04X} / 0x{end:04X}...")
+    return out
+
+def uv5r_classic_write(ser, start: int, end: int, buf: bytes, log_cb):
+    for addr in range(start, end, 0x10):
+        chunk = buf[addr - start:addr - start + 0x10]
+        ser.write(b"X" + struct.pack(">HB", addr, 0x10) + chunk)
+        if ser.read(1) != b"\x06":
+            raise IOError(f"Classic UV-5R write NAK at 0x{addr:04X}")
+        if addr % 0x400 == 0:
+            log_cb(f"  UV-5R Classic Wrote 0x{addr:04X} / 0x{end:04X}...")
 
 class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
@@ -3432,6 +3478,7 @@ class UV5RStandaloneStudio:
             ("Quansheng UV-K5 / K5(8) / K6 (200 Ch)", "UVK5", "UV-K5", 200),
             ("Tidradio TD-H3 (199 Ch)", "TDH3", "TD-H3", 199),
             ("Tidradio TD-H8 (199 Ch)", "TDH8", "TD-H8", 199),
+            ("Baofeng UV-5R / BF-F8HP (128 Ch)", "UV5R", "UV-5R", 128),
         ]
         t_var = tk.StringVar(value=targets[4][0])
         ttk.Combobox(body, textvariable=t_var, values=[t[0] for t in targets], state="readonly", width=42).pack(anchor="w", pady=4)
@@ -4895,6 +4942,28 @@ class UV5RStandaloneStudio:
             try:
                 import serial
                 buf = bytearray(b"\xFF" * CP_SIZE)
+                if VARIANTS[self.current_variant].get("proto") == "uv5r_classic":
+                    with serial.Serial(port, 9600, timeout=1.5) as ser:
+                        ident = uv5r_classic_handshake(ser)
+                        self.root.after(0, self._cp_append, f"Connected to Baofeng {ident} (9600 baud)!")
+                        raw_c = uv5r_classic_read(ser, 0x0000, 0x1800, lambda m: self.root.after(0, self._cp_append, m))
+                        for idx in range(128):
+                            c_raw = raw_c[idx * 16:(idx + 1) * 16]
+                            n_raw = raw_c[0x1000 + idx * 16:0x1000 + (idx + 1) * 16]
+                            if c_raw[:4] == b"\xFF\xFF\xFF\xFF" or c_raw[:4] == b"\x00\x00\x00\x00":
+                                continue
+                            rec = bytearray(b"\x00" * 16 + b"\xFF" * 16)
+                            rec[0:12] = c_raw[0:12]
+                            rec[14] = c_raw[12] & 0x03
+                            rec[15] = ((c_raw[15] & 0x40) >> 5) | ((c_raw[15] & 0x08) << 2)
+                            rec[20:32] = n_raw.split(b"\xFF")[0].split(b"\x00")[0][:7].ljust(12, b"\xFF")
+                            buf[idx * 32:(idx + 1) * 32] = rec
+                    self.cp_sparse = buf
+                    self.cp_has_zones = False
+                    self.root.after(0, self._refresh_channel_table)
+                    self.root.after(0, self._cp_append, "[SUCCESS] Baofeng UV-5R / BF-F8HP 128 channels downloaded into editor!")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="UV-5R CLASSIC CHANNELS DOWNLOADED — Edit Below or Save .CSV/.IMG!", bg="#2E7D32", fg="#FFF"))
+                    return
                 if VARIANTS[self.current_variant].get("proto") == "tidradio":
                     with serial.Serial(port, 38400, timeout=1.5) as ser:
                         ident = td_handshake(ser)
@@ -4990,6 +5059,33 @@ class UV5RStandaloneStudio:
             self.root.after(0, lambda: (self.cp_read_btn.configure(state=tk.DISABLED), self.cp_write_btn.configure(state=tk.DISABLED)))
             try:
                 import serial
+                if VARIANTS[self.current_variant].get("proto") == "uv5r_classic":
+                    with serial.Serial(port, 9600, timeout=2.0) as ser:
+                        ident = uv5r_classic_handshake(ser)
+                        self.root.after(0, self._cp_append, f"Connected to Baofeng {ident}. Reading current EEPROM...")
+                        c_buf = uv5r_classic_read(ser, 0x0000, 0x1800, lambda _m: None)
+                        for idx in range(128):
+                            s_rec = sparse[idx * 32:(idx + 1) * 32]
+                            c_off, n_off = idx * 16, 0x1000 + idx * 16
+                            if s_rec[:4] == b"\xFF\xFF\xFF\xFF":
+                                c_buf[c_off:c_off + 16] = b"\xFF" * 16
+                                c_buf[n_off:n_off + 16] = b"\xFF" * 16
+                                continue
+                            c_new = bytearray(b"\x00" * 16)
+                            c_new[0:12] = s_rec[0:12]
+                            c_new[12] = s_rec[14] & 0x03
+                            wide = (s_rec[15] >> 1) & 1
+                            scan = (s_rec[15] >> 5) & 1
+                            c_new[15] = (0x40 if wide else 0) | (0x08 if scan else 0)
+                            c_buf[c_off:c_off + 16] = c_new
+                            nm = s_rec[20:32].split(b"\xFF")[0].split(b"\x00")[0][:7].ljust(16, b"\xFF")
+                            c_buf[n_off:n_off + 16] = nm
+                        uv5r_classic_write(ser, 0x0000, 0x1800, bytes(c_buf), lambda m: self.root.after(0, self._cp_append, m))
+                    self.root.after(0, self.root.bell)
+                    self.root.after(0, self._cp_append, "[SUCCESS] CHANNELS WRITTEN TO BAOFENG UV-5R / BF-F8HP!")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="UV-5R CLASSIC WRITE COMPLETE — Reboot Radio!", bg="#2E7D32", fg="#FFF"))
+                    self.root.after(0, lambda: messagebox.showinfo("Write Complete", "Baofeng UV-5R / BF-F8HP 128 channels written! Reboot radio to apply."))
+                    return
                 if VARIANTS[self.current_variant].get("proto") == "tidradio":
                     with serial.Serial(port, 38400, timeout=2.0) as ser:
                         ident = td_handshake(ser)

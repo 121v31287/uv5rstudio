@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.33.0
+- **Classic Baofeng UV-5R / BF-F8HP (128-Channel) Support:** Added native 9600-baud K1 serial EEPROM read/write (`0x0000–0x1800`, preserving `0x1E00+` calibration), Local Repeater lookup, Starter Packs, and Cross-Radio `.IMG` export for classic 128-channel Baofeng UV-5R and BF-F8HP handhelds.
+
 ## What's New in v1.32.0
 - **Universal Calibration Rescue Backup & Multi-Radio Settings Sync:** Updated `64KB Backup` to automatically dump full 8KB EEPROM + factory `0x1E00` calibration on **Quansheng UV-K5/K6** and **Tidradio TD-H3/H8** (alongside 64KB `0xF000` dumps on UV-5R Mini), and added direct USB EEPROM writes for Squelch, Battery Save, VOX, Backlight, and Roger Beep inside `Radio Settings`.
 
