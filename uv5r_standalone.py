@@ -2497,7 +2497,7 @@ class UV5RStandaloneStudio:
         self.nb.add(self.tab_cp, text=" 03 // CODEPLUG & CHANNELS ")
         self.nb.add(self.tab_logo, text=" 04 // BOOT LOGO ")
         self.tab_term = tk.Frame(self.nb, bg="#121212")
-        self.nb.add(self.tab_term, text="  05 // SERIAL CONSOLE  ")
+        self.nb.add(self.tab_term, text=" 05 // SERIAL CONSOLE ")
 
         self._build_theme_tab()
         self._build_flash_tab()
