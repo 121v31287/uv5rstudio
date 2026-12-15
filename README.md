@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.38.0
+- **Dedicated `Optional Features ▾` Menu & One-Click Satellite Doppler Radio Write:** Added a dedicated `Optional Features ▾` menu bar in Tab 03 housing the **ISS & FM Satellite Doppler Generator** (now with one-click `Generate & Write to Radio (USB)`), **CW / Morse Callsign ID Generator**, and **PC Audio CTCSS / 1750Hz / DTMF Tester**.
+
 ## What's New in v1.37.0
 - **Radio Hardware & Firmware Feature Toggle Matrix (`Radio Config ▾`):** Added a structured On/Off toggle table for hidden hardware and firmware switches (`Voice Prompts`, `Keypad Beep`, `Auto Keypad Lock`, `Dual Watch`, `FM Broadcast 65–108 MHz`, `Emergency Alarm Siren`, `NOAA Weather Alert`, `Busy Channel Lockout`, `Tail Tone Elimination`, and `Roger Beep`) with direct USB EEPROM write (`0x9000`).
 

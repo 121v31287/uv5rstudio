@@ -3375,6 +3375,11 @@ class UV5RStandaloneStudio:
             m_packs.add_command(label=f"Append {pname}", command=lambda n=pname: (self.pack_var.set(n), self.load_starter_pack()))
         self.pack_var = tk.StringVar(value="FRS / GMRS (22 Ch)")
 
+        m_opt = make_hud_menu(bar2, "Optional Features ▾")
+        m_opt.add_command(label="ISS & FM Satellite Doppler (5-Ch Radio Write)...", command=self.open_satellite_doppler_dialog)
+        m_opt.add_command(label="CW / Morse Callsign ID Generator...", command=self.open_morse_cw_dialog)
+        m_opt.add_command(label="PC Audio CTCSS / 1750Hz / DTMF Tester...", command=self.open_audio_tone_dialog)
+
         tk.Button(bar2, text="Undo", command=self.undo_cp_change).pack(side=tk.LEFT, padx=(6, 2))
         tk.Button(bar2, text="Edit", command=self.edit_selected_channel).pack(side=tk.RIGHT, padx=2)
         tk.Button(bar2, text="Bulk Edit", command=self.bulk_edit_channels).pack(side=tk.RIGHT, padx=2)
@@ -3761,81 +3766,6 @@ class UV5RStandaloneStudio:
         dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
         dlg.deiconify(); dlg.grab_set()
 
-    def open_satellite_doppler_dialog(self):
-        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
-        dlg = tk.Toplevel(self.root)
-        dlg.withdraw()
-        dlg.title("ISS & FM Satellite 5-Step Doppler Channel Generator")
-        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
-        dlg.resizable(False, False)
-        dlg.transient(self.root)
-
-        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14); hdr.pack(fill=tk.X)
-        tk.Label(hdr, text="◈ ISS & FM SATELLITE 5-STEP DOPPLER CHANNEL GENERATOR", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
-        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
-
-        body = tk.Frame(dlg, bg=pal["panel"], padx=16, pady=12); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-        sats = {
-            "ISS Cross-Band Repeater (VHF Up / UHF Down)": (145.99000, 437.80000, "67.0", "ISS"),
-            "SO-50 SaudiSat-1C (VHF Up / UHF Down)": (145.85000, 436.79500, "67.0", "SO50"),
-            "AO-91 RadFxSat (UHF Up / VHF Down)": (435.25000, 145.96000, "67.0", "AO91"),
-            "PO-101 Diwata-2B (UHF Up / VHF Down)": (437.50000, 145.90000, "141.3", "PO101"),
-            "ISS APRS Packet (145.825 Simplex)": (145.82500, 145.82500, "", "ISSAPRS"),
-        }
-        sat_var = tk.StringVar(value=list(sats.keys())[0])
-        tk.Label(body, text="Select Satellite / Repeater:", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9)).pack(anchor="w")
-        ttk.Combobox(body, textvariable=sat_var, values=list(sats.keys()), width=46, state="readonly").pack(anchor="w", pady=(2, 8))
-        zone_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(body, text="Auto-create MM9PDY Satellite Pass Zone (0xC000)", variable=zone_var, bg=pal["panel"], fg=pal["accent"], selectcolor=pal["entry"]).pack(anchor="w")
-
-        def generate_sat_channels(_e=None):
-            up_mhz, dn_mhz, pl, tag = sats[sat_var.get()]
-            self._push_cp_undo()
-            max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
-            # 5 pass steps: AOS (+10kHz UHF), Early (+5kHz), TCA (0), Late (-5kHz), LOS (-10kHz)
-            steps = [("AOS", 2), ("MID+", 1), ("TCA", 0), ("MID-", -1), ("LOS", -2)]
-            added_locs = []
-            for lbl, mult in steps:
-                rx_f = dn_mhz + (0.005 * mult if dn_mhz > 400 else 0.0015 * mult)
-                tx_f = up_mhz - (0.005 * mult if up_mhz > 400 else 0.0015 * mult)
-                diff = tx_f - rx_f
-                row_d = {
-                    "Name": f"{tag} {lbl}"[:12],
-                    "Frequency": f"{rx_f:.5f}",
-                    "Duplex": "+" if diff > 0.0001 else ("-" if diff < -0.0001 else ""),
-                    "Offset": f"{abs(diff):.6f}" if abs(diff) > 0.0001 else "0.000000",
-                    "Tone": "Tone" if pl else "",
-                    "rToneFreq": pl or "88.5",
-                    "cToneFreq": pl or "88.5",
-                    "Power": "High", "Mode": "FM", "Skip": "S",
-                }
-                for loc in range(1, max_ch + 1):
-                    off = (loc - 1) * 32
-                    if self.cp_sparse[off:off + 4] == b"\xFF\xFF\xFF\xFF":
-                        row_d["Location"] = str(loc)
-                        self.cp_sparse[off:off + 32] = encode_chirp_csv_row(row_d)
-                        added_locs.append(loc)
-                        break
-            if zone_var.get() and added_locs and not VARIANTS[self.current_variant].get("codeplug_only"):
-                zones = decode_zones_block(self.cp_sparse[0xC000:0xD000])
-                if len(zones) < 24:
-                    zones.append((f"SAT {tag}"[:16], added_locs))
-                    self.cp_sparse[0xC000:0xD000] = encode_zones_block(zones)
-                    self.cp_has_zones = True
-            self._refresh_channel_table()
-            self._cp_append(f"[SUCCESS] Added 5 Doppler-compensated channels for {tag} (Ch {added_locs[0]:03d}..{added_locs[-1]:03d}).")
-            (dlg.grab_release(), dlg.destroy())
-
-        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14); btns.pack(fill=tk.X)
-        tk.Button(btns, text="Append 5 Pass Channels", command=generate_sat_channels, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=(6, 0))
-        tk.Button(btns, text="Cancel", command=lambda: (dlg.grab_release(), dlg.destroy()), bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
-        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
-        dlg.update_idletasks()
-        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
-        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
-        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
-        dlg.deiconify(); dlg.grab_set()
-
     def open_morse_cw_dialog(self):
         import math, wave, tempfile, subprocess
         pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
@@ -4002,6 +3932,84 @@ class UV5RStandaloneStudio:
         tk.Button(btns, text="Apply & Write to Radio (USB)", command=lambda: apply_toggles(True), bg="#2E7D32", fg="#FFF", relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=(6, 0))
         tk.Button(btns, text="Apply to Codeplug", command=lambda: apply_toggles(False), bg=pal["entry"], fg=pal["accent"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=6)
         tk.Button(btns, text="Cancel", command=lambda: (dlg.grab_release(), dlg.destroy()), bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify(); dlg.grab_set()
+
+    def open_satellite_doppler_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("ISS & FM Satellite 5-Step Doppler Channel Generator")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14); hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ ISS & FM SATELLITE 5-STEP DOPPLER GENERATOR", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=16, pady=12); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        sats = {
+            "ISS Cross-Band Repeater (VHF Up / UHF Down)": (145.99000, 437.80000, "67.0", "ISS"),
+            "SO-50 SaudiSat-1C (VHF Up / UHF Down)": (145.85000, 436.79500, "67.0", "SO50"),
+            "AO-91 RadFxSat (UHF Up / VHF Down)": (435.25000, 145.96000, "67.0", "AO91"),
+            "PO-101 Diwata-2B (UHF Up / VHF Down)": (437.50000, 145.90000, "141.3", "PO101"),
+            "ISS APRS Packet (145.825 Simplex)": (145.82500, 145.82500, "", "ISSAPRS"),
+        }
+        sat_var = tk.StringVar(value=list(sats.keys())[0])
+        tk.Label(body, text="Select Satellite / Repeater:", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9)).pack(anchor="w")
+        ttk.Combobox(body, textvariable=sat_var, values=list(sats.keys()), width=46, state="readonly").pack(anchor="w", pady=(2, 8))
+        zone_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(body, text="Auto-create MM9PDY Satellite Pass Zone (0xC000)", variable=zone_var, bg=pal["panel"], fg=pal["accent"], selectcolor=pal["entry"]).pack(anchor="w")
+        tk.Label(body, text="Tip: Turn channel knob AOS -> MID+ -> TCA -> MID- -> LOS every ~2 min during pass.", fg="#9EA7B3", bg=pal["panel"], font=("Monospace", 8)).pack(anchor="w", pady=(6, 0))
+
+        def generate_sat_channels(write_usb=False):
+            up_mhz, dn_mhz, pl, tag = sats[sat_var.get()]
+            self._push_cp_undo()
+            max_ch = VARIANTS[self.current_variant].get("max_channels", 999)
+            steps = [("AOS", 2), ("MID+", 1), ("TCA", 0), ("MID-", -1), ("LOS", -2)]
+            added_locs = []
+            for lbl, mult in steps:
+                rx_f = dn_mhz + (0.005 * mult if dn_mhz > 400 else 0.0015 * mult)
+                tx_f = up_mhz - (0.005 * mult if up_mhz > 400 else 0.0015 * mult)
+                diff = tx_f - rx_f
+                row_d = {
+                    "Name": f"{tag} {lbl}"[:12],
+                    "Frequency": f"{rx_f:.5f}",
+                    "Duplex": "+" if diff > 0.0001 else ("-" if diff < -0.0001 else ""),
+                    "Offset": f"{abs(diff):.6f}" if abs(diff) > 0.0001 else "0.000000",
+                    "Tone": "Tone" if pl else "",
+                    "rToneFreq": pl or "88.5",
+                    "cToneFreq": pl or "88.5",
+                    "Power": "High", "Mode": "FM", "Skip": "S",
+                }
+                for loc in range(1, max_ch + 1):
+                    off = (loc - 1) * 32
+                    if self.cp_sparse[off:off + 4] == b"\xFF\xFF\xFF\xFF":
+                        row_d["Location"] = str(loc)
+                        self.cp_sparse[off:off + 32] = encode_chirp_csv_row(row_d)
+                        added_locs.append(loc)
+                        break
+            if zone_var.get() and added_locs and not VARIANTS[self.current_variant].get("codeplug_only"):
+                zones = decode_zones_block(self.cp_sparse[0xC000:0xD000])
+                if len(zones) < 24:
+                    zones.append((f"SAT {tag}"[:16], added_locs))
+                    self.cp_sparse[0xC000:0xD000] = encode_zones_block(zones)
+                    self.cp_has_zones = True
+            self._refresh_channel_table()
+            self._cp_append(f"[SUCCESS] Added 5 Doppler channels for {tag} (Ch {added_locs[0]:03d}..{added_locs[-1]:03d}).")
+            (dlg.grab_release(), dlg.destroy())
+            if write_usb:
+                self.run_cp_restore()
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14); btns.pack(fill=tk.X)
+        tk.Button(btns, text="Generate & Write to Radio (USB)", command=lambda: generate_sat_channels(True), bg="#2E7D32", fg="#FFF", relief="flat", padx=10, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=(6, 0))
+        tk.Button(btns, text="Append to Table", command=lambda: generate_sat_channels(False), bg=pal["entry"], fg=pal["accent"], relief="flat", padx=10, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT, padx=6)
+        tk.Button(btns, text="Cancel", command=lambda: (dlg.grab_release(), dlg.destroy()), bg=pal["entry"], fg=pal["fg"], relief="flat", padx=10, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
         dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
