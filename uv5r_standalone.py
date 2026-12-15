@@ -3358,6 +3358,7 @@ class UV5RStandaloneStudio:
         m_tools.add_command(label="Band-Plan & Offset Audit", command=self.run_bandplan_audit)
         m_tools.add_separator()
         m_tools.add_command(label="Compare with Another .IMG...", command=self.open_codeplug_diff_dialog)
+        m_tools.add_command(label="Audio CTCSS / 1750Hz / DTMF Tester...", command=self.open_audio_tone_dialog)
 
         m_cfg = make_hud_menu(bar2, "Radio Config ▾")
         m_cfg.add_command(label="Radio Settings (0x9000)...", command=self.open_radio_settings_dialog)
@@ -3684,6 +3685,78 @@ class UV5RStandaloneStudio:
         dlg.geometry(f"860x480+{max(0, x)}+{max(0, y)}")
         dlg.deiconify()
         dlg.grab_set()
+
+    def open_audio_tone_dialog(self):
+        import math, wave, tempfile, subprocess
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("PC Audio CTCSS / 1750Hz / DTMF Generator")
+        dlg.configure(bg=pal["bg"], highlightthickness=1, highlightbackground=pal["accent"])
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        hdr = tk.Frame(dlg, bg=pal["bar"], pady=8, padx=14)
+        hdr.pack(fill=tk.X)
+        tk.Label(hdr, text="◈ AUDIO CTCSS / 1750HZ BURST / DTMF TEST GENERATOR", fg=pal["accent"], bg=pal["bar"], font=("Monospace", 10, "bold")).pack(side=tk.LEFT)
+        tk.Frame(dlg, bg=pal["accent"], height=2).pack(fill=tk.X)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=16, pady=12)
+        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        def play_pcm(samples_f):
+            tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+            with wave.open(tmp.name, "wb") as wf:
+                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(22050)
+                wf.writeframes(b"".join(struct.pack("<h", max(-32767, min(32767, int(s * 24000)))) for s in samples_f))
+            def _bg():
+                try:
+                    if sys.platform.startswith("win"):
+                        import winsound; winsound.PlaySound(tmp.name, winsound.SND_FILENAME)
+                    else:
+                        for cmd in (["aplay", "-q", tmp.name], ["paplay", tmp.name]):
+                            try:
+                                if subprocess.run(cmd, check=False).returncode == 0: break
+                            except FileNotFoundError: pass
+                finally:
+                    try: os.unlink(tmp.name)
+                    except OSError: pass
+            threading.Thread(target=_bg, daemon=True).start()
+
+        r1 = tk.Frame(body, bg=pal["panel"]); r1.pack(fill=tk.X, pady=4)
+        tk.Label(r1, text="CTCSS / Burst Hz:", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9)).pack(side=tk.LEFT)
+        hz_var = tk.StringVar(value="100.0")
+        ttk.Combobox(r1, textvariable=hz_var, values=[f"{t:.1f}" for t in CTCSS_TONES] + ["1750.0"], width=10, state="readonly").pack(side=tk.LEFT, padx=8)
+        tk.Button(r1, text="Play 2s Tone", command=lambda: play_pcm([math.sin(2 * math.pi * float(hz_var.get()) * i / 22050.0) for i in range(44100)]), bg=pal["entry"], fg=pal["accent"], relief="flat", padx=10, pady=3, font=("Monospace", 8, "bold")).pack(side=tk.LEFT)
+
+        r2 = tk.Frame(body, bg=pal["panel"]); r2.pack(fill=tk.X, pady=8)
+        tk.Label(r2, text="DTMF Sequence:", fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9)).pack(side=tk.LEFT)
+        dtmf_var = tk.StringVar(value="1234#")
+        tk.Entry(r2, textvariable=dtmf_var, width=16, bg=pal["entry"], fg=pal["fg"], insertbackground=pal["accent"], font=("Monospace", 9)).pack(side=tk.LEFT, padx=8)
+        dtmf_map = {
+            "1": (697, 1209), "2": (697, 1336), "3": (697, 1477), "A": (697, 1633),
+            "4": (770, 1209), "5": (770, 1336), "6": (770, 1477), "B": (770, 1633),
+            "7": (852, 1209), "8": (852, 1336), "9": (852, 1477), "C": (852, 1633),
+            "*": (941, 1209), "0": (941, 1336), "#": (941, 1477), "D": (941, 1633),
+        }
+        def play_dtmf():
+            buf = []
+            for ch in dtmf_var.get().upper():
+                if ch in dtmf_map:
+                    f1, f2 = dtmf_map[ch]
+                    buf.extend(0.5 * (math.sin(2 * math.pi * f1 * i / 22050.0) + math.sin(2 * math.pi * f2 * i / 22050.0)) for i in range(2646))
+                    buf.extend([0.0] * 1323)
+            if buf: play_pcm(buf)
+        tk.Button(r2, text="Play DTMF", command=play_dtmf, bg=pal["entry"], fg=pal["accent"], relief="flat", padx=10, pady=3, font=("Monospace", 8, "bold")).pack(side=tk.LEFT)
+
+        btns = tk.Frame(dlg, bg=pal["bg"], pady=10, padx=14); btns.pack(fill=tk.X)
+        tk.Button(btns, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy()), bg=pal["entry"], fg=pal["fg"], relief="flat", padx=12, pady=4, font=("Monospace", 8, "bold")).pack(side=tk.RIGHT)
+        dlg.bind("<Escape>", lambda _e: (dlg.grab_release(), dlg.destroy()))
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dlg.deiconify(); dlg.grab_set()
 
     def _cp_append(self, msg: str):
         self.cp_log.insert(tk.END, msg + "\n")
@@ -5384,6 +5457,21 @@ class UV5RStandaloneStudio:
 
         self.term_log = scrolledtext.ScrolledText(self.tab_term, bg="#07090C", fg="#00E676", font=("Monospace", 9), height=18)
         self.term_log.pack(fill=tk.BOTH, expand=True, padx=10, pady=4)
+
+        macro_bar = tk.Frame(self.tab_term, bg="#12161F", padx=8, pady=4, highlightthickness=1, highlightbackground="#181E2A")
+        macro_bar.pack(fill=tk.X, padx=10, pady=(0, 2))
+        tk.Label(macro_bar, text="MACROS:", fg="#00E5FF", bg="#12161F", font=("Monospace", 8, "bold")).pack(side=tk.LEFT, padx=(0, 6))
+        for m_lbl, m_hex in [
+            ("Mini Handshake (115k)", "50 52 4F 47 52 41 4D 43 4F 4C 4F 52 50 52 4F 55"),
+            ("Query Ident (0x02)", "02"),
+            ("Classic UV-5R (9600)", "50 BB FF 20 12 07 25"),
+            ("Tidradio (38400)", "50 52 4F 47 52 41 4D"),
+            ("Exit Prog ('E')", "45"),
+        ]:
+            tk.Button(
+                macro_bar, text=m_lbl,
+                command=lambda hx=m_hex: (self.term_tx_hex_var.set(True), self.term_hex_var.set(True), self.term_tx_var.set(hx), self.send_serial_console_tx())
+            ).pack(side=tk.LEFT, padx=3)
 
         tx_bar = tk.Frame(self.tab_term, bg="#12161F", padx=8, pady=6, highlightthickness=1, highlightbackground="#181E2A")
         tx_bar.pack(fill=tk.X, padx=10, pady=(0, 8))

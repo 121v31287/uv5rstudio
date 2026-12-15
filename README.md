@@ -23,6 +23,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.35.0
+- **Serial Console Protocol Macros & PC Audio CTCSS/DTMF Generator:** Added one-click handshake & exit macros (`Mini Handshake`, `Query Ident`, `Classic UV-5R`, `Tidradio`, `Exit Prog`) in Tab 05 (`05 // SERIAL CONSOLE`) plus an `Audio CTCSS / 1750Hz / DTMF Tester` under `Tools ▾`.
+
 ## What's New in v1.34.0
 - **Live Serial Monitor & HEX/ASCII Console (`05 // SERIAL CONSOLE`):** Added a built-in serial debug terminal (`9600–115200` baud) with live RX/TX streaming, HEX/ASCII toggle, timestamps, raw hex packet injection, and session log export.
 
