@@ -1,0 +1,42 @@
+diff --git a/src/radio/radio.c b/src/radio/radio.c
+index 504a118..5b3dd74 100644
+--- a/src/radio/radio.c
++++ b/src/radio/radio.c
+@@ -197,7 +197,7 @@ static void demod(uint8_t m)
+ 	BK4819_WriteRegister(0x73, (uint16_t)((BK4819_ReadRegister(0x73) & ~0x10u) | (m ? 0x10u : 0)));
+ 	if (m == D_FIX || s_demod == D_FIX) {
+ 		BK4819_WriteRegister(0x7E, (uint16_t)((BK4819_ReadRegister(0x7E) & 0x0FFFu) | (m == D_FIX ? 0xB000u : 0x3000u)));
+-		BK4819_WriteRegister(0x13, m == D_FIX ? 0x03BE : gVariantRf.agc13);   /* the table's usual gain; the init's */
++		BK4819_WriteRegister(0x13, gVariantRf.agc13);   /* the table's usual gain; the init's */
+ 		s_gain = 2;
+ 		s_gain_hold = 0;
+ 	}
+@@ -262,7 +262,7 @@ void RADIO_Apply(void)
+ 		IO_Amp(AUDIO_BEEP, false);
+ 	}
+ 	BK4819_SetFrequency(rx_freq());
+-	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow || RADIO_IsAm());
++	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow);
+ 	demod(demod_of());
+ 	if (s_demod == D_USB)
+ 		BK4819_WriteRegister(0x43, 0x3658);   /* 3 kHz, 6.25 kHz mode, audio to 2.5 kHz */
+@@ -740,6 +740,10 @@ static void beep_end(void)
+ #define TAIL_WEAKER_TICKS 60u
+ static void tail_cut(bool sq)
+ {
++	if (RADIO_IsAm()) {
++		if (s_cut) { s_cut = false; if (!s_beep_ms) audio(true); }
++		return;
++	}
+ 	uint8_t o, c;
+ 	bool drop, faded, cut;
+ 
+@@ -1042,7 +1046,7 @@ static bool cw_receive_gap(void)
+ 	BK4819_WriteRegister(BK4819_REG_40, s_cw_tx.r40);
+ 	BK4819_WriteRegister(BK4819_REG_50, s_cw_tx.r50);
+ 	BK4819_SetFrequency(rx_freq());
+-	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow || RADIO_IsAm());
++	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow);
+ 	demod(demod_of());
+ 	if (s_demod == D_USB)
+ 		BK4819_WriteRegister(0x43, 0x3658);

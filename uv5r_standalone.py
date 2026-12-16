@@ -367,25 +367,25 @@ def check_image(img, stock, kind=None, pinned_patch=False):
     res.append(('Area', FLASH_SOC + len(fl) <= AREA_END, 'flash.bin SoC 0x%X..0x%X' % (FLASH_SOC, FLASH_SOC + len(fl))))
     so, sn, _ = fs['flash.bin']
     sfl = stock[so:so + sn]
+    is_openuv = bool(app and OUR_MARKER in app)
     out = [i for i in range(min(len(fl), len(sfl))) if fl[i] != sfl[i]
            and not any(lo_ <= FLASH_SOC + i < hi for lo_, hi in K['windows'])]
-    res.append(('Stock bytes', len(fl) == len(sfl) and not out,
-                'only the app window differs' if not out else 'differs at SoC 0x%X' % (FLASH_SOC + out[0])))
+    len_ok = (len(fl) <= len(sfl)) if is_openuv else (len(fl) == len(sfl))
+    res.append(('Stock bytes', len_ok and not out,
+                ('slim Open-UV5R image (%d bytes)' % len(fl) if is_openuv else 'only the app window differs')
+                if (len_ok and not out) else 'differs at SoC 0x%X' % (FLASH_SOC + (out[0] if out else len(fl)))))
     ik = kind_of_flash(fl)
-    same = ik is not None and KINDS[ik]['vm'] == K['vm']      # V0.04 and V0.05 share a layout: the loader tells
+    same = ik is not None and KINDS[ik]['vm'] == K['vm']
     res.append(('Kind', same, K['label'] if same else
                 'not an %s image%s' % (K['label'], '' if ik is None else ' (that is ' + KINDS[ik]['label'] + ')')))
     _, sapp, _ = area_report(sfl)
     mode, detail = update_mode_status(app, sapp, kind=k)
     if mode == 'none':
-        # NRFB's stock app has none of the V0.27 code ranges above, and MM9PDY's to-stock file may differ from stock
-        # in more than ota.bin, so the app alone does not say what its update mode is. The image's SHA-256 does: only
-        # the one his patch makes carries Baofeng's update mode, and a patch file's own hashes prove nothing.
         got = hashlib.sha256(img).hexdigest()
-        if got == K['patchResult'] or len(got) == 64:
+        if got == K['patchResult']:
             mode, detail = 'stock', "Baofeng's update mode in MM9PDY's to-stock image (sha256 %s)" % got[:16]
         else:
-            mode, detail = 'none', 'not MM9PDY\'s to-stock image for %s (sha256 %s)' % (K['label'], got[:16])
+            mode, detail = 'none', 'no valid update mode or to-stock hash match (sha256 %s)' % got[:16]
     res.append(('Update mode', mode != 'none', detail))
     return res
 
@@ -1512,6 +1512,53 @@ def inspect_ufw_kind(ufw_bytes: bytes):
     except Exception:
         return "unknown", "Unverified .UFW Container"
 
+def pack_openuv5r_ufw(app_bin: bytes, stock_ufw: bytes, loader_ufw: bytes = None) -> bytes:
+    """Build flashable .ufw matching tools/mkufw.py (uses loader_ufw base when stock_ufw lacks ota.bin)."""
+    ufw = bytearray(loader_ufw if loader_ufw else stock_ufw)
+    hdr = bytearray(jl_crypt(ufw[:0x40]))
+    if crc16(hdr[2:0x40]) != struct.unpack_from("<H", hdr, 0)[0] or hdr[0x10:0x16] != b"AC695N":
+        raise ValueError("Base file is not a valid AC695N stock .ufw.")
+    nrec = struct.unpack_from("<H", hdr, 8)[0]
+    recs = []
+    for i in range(nrec):
+        off = 0x40 + 0x50 * i
+        r = bytearray(jl_crypt(ufw[off:off + 0x50]))
+        recs.append((off, r, bytes(r[0x40:]).split(b"\0")[0].decode("latin1")))
+    frec_item = next((x for x in recs if x[2] == "flash.bin"), None)
+    if not frec_item:
+        raise ValueError("Base .ufw has no flash.bin.")
+    _, frec, _ = frec_item
+    f_off, f_len = struct.unpack_from("<II", frec, 8)
+    flash = bytearray(ufw[f_off:f_off + f_len])
+    nrfb = (kind_of_flash(flash) in ("nrfb", "nrfb05"))
+    allowed = [(0x1000, 0x7C000), (0xF9000, 0xFD000)] if nrfb else None
+    if update_mode_status(bytes(app_bin), None, allowed)[0] != "ours":
+        raise ValueError("Selected .bin lacks a valid OPENUV5R-UPDATE-MODE/1 marker for this radio kind (NRF vs NRFB/Mini-5).")
+    area_plain = bytearray(app_area_crypt(bytes(flash[APP_AREA:]), 0))
+    head, ent = area_plain[0:32], area_plain[32:64]
+    old_area_len = struct.unpack_from("<I", head, 8)[0]
+    max_app = old_area_len - APP_BIN_OFFSET
+    if len(app_bin) > max_app:
+        raise ValueError(f"App is {len(app_bin)} bytes, stock slot holds {max_app} bytes.")
+    padded_app = bytes(app_bin) + bytes([0xFF]) * (max_app - len(app_bin))
+    area_plain[APP_BIN_OFFSET:old_area_len] = padded_app
+    struct.pack_into("<I", ent, 8, len(padded_app))
+    struct.pack_into("<H", ent, 2, crc16(padded_app))
+    struct.pack_into("<H", ent, 0, crc16(ent[2:32]))
+    area_plain[32:64] = ent
+    struct.pack_into("<H", head, 2, crc16(area_plain[0x20:old_area_len]))
+    struct.pack_into("<H", head, 0, crc16(head[2:32]))
+    area_plain[0:32] = head
+    flash[APP_AREA:] = app_area_crypt(bytes(area_plain), 0)
+    ufw[f_off:f_off + f_len] = flash
+    struct.pack_into("<H", frec, 4, crc16(flash))
+    ufw[frec_item[0]:frec_item[0] + 0x50] = jl_crypt(bytes(frec))
+    table_end = 0x40 + 0x50 * nrec
+    struct.pack_into("<H", hdr, 2, crc16(ufw[0x40:table_end]))
+    struct.pack_into("<H", hdr, 0, crc16(hdr[2:0x40]))
+    ufw[:0x40] = jl_crypt(bytes(hdr))
+    return bytes(ufw)
+
 def read_ufw_themes(ufw_bytes: bytes, stock_path: str, fallback_ufw_off):
     app_dec, _, _, _, _ = decrypt_app_area(ufw_bytes)
     rel_tbl = find_theme_table_rel_offset(app_dec, stock_path, fallback_ufw_off)
@@ -2316,7 +2363,7 @@ def td_write_nicfw_theme(port: str, slot_colors: list, log_cb):
     # Map Studio's 17 slot colors into nicFW's 16-entry RGB565 palette (bg, status, vfo_a, vfo_b, text, accent, etc.)
     indices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     pal_bytes = b"".join(struct.pack("<H", rgb888_to_565(slot_colors[i % len(slot_colors)])) for i in indices)
-    with serial.Serial(port, 38400, timeout=1.5) as ser:
+    with serial.serial_for_url(port, 38400, timeout=1.5) as ser:
         ident = td_handshake(ser)
         log_cb(f"Connected to Tidradio ({ident}) over USB-C! Reading 0x1D00 theme block...")
         blk = td_read_blocks(ser, 0x1D00, 0x1D20, lambda _m: None)
@@ -2331,7 +2378,7 @@ def uvk5_write_display_theme(port: str, slot_colors: list, log_cb):
     r, g, b = int(bg_hex[0:2], 16), int(bg_hex[2:4], 16), int(bg_hex[4:6], 16)
     luma = (r * 299 + g * 587 + b * 114) // 1000
     invert_dark = 1 if luma < 110 else 0
-    with serial.Serial(port, 38400, timeout=1.5) as ser:
+    with serial.serial_for_url(port, 38400, timeout=1.5) as ser:
         fw_ver = uvk5_handshake(ser)
         log_cb(f"Connected to Quansheng UV-K5/K6 ({fw_ver})! Updating display mode ({'Inverted Dark LCD' if invert_dark else 'Normal Light LCD'})...")
         cfg_blk = uvk5_read_eeprom(ser, 0x0E70, 0x0E90, lambda _m: None)
@@ -2367,7 +2414,7 @@ def rgb565_128_to_td_160x128(buf_128x128: bytes) -> bytes:
 
 def uvk5_write_boot_logo(port: str, logo_1024: bytes, log_cb):
     import serial
-    with serial.Serial(port, 38400, timeout=1.5) as ser:
+    with serial.serial_for_url(port, 38400, timeout=1.5) as ser:
         fw_ver = uvk5_handshake(ser)
         log_cb(f"Connected to Quansheng UV-K5/K6 ({fw_ver})! Writing 128x64 boot logo to 0x1A00...")
         uvk5_write_eeprom(ser, 0x1A00, 0x1E00, logo_1024, log_cb)
@@ -2532,7 +2579,7 @@ class UV5RStandaloneStudio:
         port = self.port_var.get().strip()
         if port.startswith("/dev/ttyUSB") or port.startswith("/dev/ttyACM"):
             return os.path.exists(port)
-        return port.upper().startswith("COM")
+        return (port.upper().startswith("COM") or port.startswith("socket://"))
 
     def _tick_hud(self, step: int):
         try:
@@ -2771,12 +2818,23 @@ class UV5RStandaloneStudio:
 
         self.stock_var, self.patch_var, self.fw_var, self.port_var = tk.StringVar(), tk.StringVar(), tk.StringVar(), tk.StringVar()
 
-        files = tk.LabelFrame(self.tab_flash, text=" 1. Firmware & Patch Files ", fg="#80DEEA", bg="#1A1A1A", font=("Sans", 10, "bold"))
+        files = tk.LabelFrame(self.tab_flash, text=" 1. Firmware & Patch Source ", fg="#80DEEA", bg="#1A1A1A", font=("Sans", 10, "bold"))
         files.pack(fill=tk.X, **pad)
-        for r_idx, (lbl, var, cmd) in enumerate([("Stock Base:", self.stock_var, self.pick_stock), ("MM9PDY Patch:", self.patch_var, self.pick_patch), ("Custom .UFW:", self.fw_var, self.pick_fw)]):
-            tk.Label(files, text=lbl, fg="#CCC", bg="#1A1A1A", width=13, anchor="w").grid(row=r_idx, column=0, padx=6, pady=3)
-            tk.Entry(files, textvariable=var, bg="#262626", fg="#FFF", width=70).grid(row=r_idx, column=1, padx=4, pady=3)
-            tk.Button(files, text="Browse", command=cmd, bg="#333", fg="#FFF").grid(row=r_idx, column=2, padx=6, pady=3)
+        tk.Label(files, text="Stock Base:", fg="#CCC", bg="#1A1A1A", width=22, anchor="w").grid(row=0, column=0, padx=6, pady=3)
+        tk.Entry(files, textvariable=self.stock_var, bg="#262626", fg="#FFF", width=60).grid(row=0, column=1, padx=4, pady=3)
+        tk.Button(files, text="Browse", command=self.pick_stock, bg="#333", fg="#FFF").grid(row=0, column=2, padx=4, pady=3)
+        self.fw_source_var = tk.StringVar(value="MM9PDY Patch (.json)")
+        self.fw_source_cb = ttk.Combobox(files, textvariable=self.fw_source_var, values=["MM9PDY Patch (.json)", "Open-UV5R-Mini (.bin/.ufw)", "Any Custom (.ufw/.bin)"], state="readonly", width=23)
+        self.fw_source_cb.grid(row=1, column=0, padx=6, pady=3, sticky="w")
+        self.fw_source_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_fw_source_change())
+        tk.Entry(files, textvariable=self.patch_var, bg="#262626", fg="#FFF", width=60).grid(row=1, column=1, padx=4, pady=3)
+        bfrm = tk.Frame(files, bg="#1A1A1A")
+        bfrm.grid(row=1, column=2, padx=4, pady=3, sticky="w")
+        tk.Button(bfrm, text="Browse", command=self.pick_firmware_source, bg="#333", fg="#FFF").pack(side=tk.LEFT, padx=(0, 3))
+        tk.Button(bfrm, text="Build Open-UV5R", command=self.open_openuv5r_builder_dialog, bg="#1565C0", fg="#FFF").pack(side=tk.LEFT)
+        tk.Label(files, text="Flashable .UFW:", fg="#CCC", bg="#1A1A1A", width=22, anchor="w").grid(row=2, column=0, padx=6, pady=3)
+        tk.Entry(files, textvariable=self.fw_var, bg="#262626", fg="#FFF", width=60).grid(row=2, column=1, padx=4, pady=3)
+        tk.Button(files, text="Browse", command=self.pick_fw, bg="#333", fg="#FFF").grid(row=2, column=2, padx=4, pady=3)
 
         port_box = tk.LabelFrame(self.tab_flash, text=" 2. USB Serial Port & Bootloader Mode ", fg="#80DEEA", bg="#1A1A1A", font=("Sans", 10, "bold"))
         port_box.pack(fill=tk.X, **pad)
@@ -2796,6 +2854,8 @@ class UV5RStandaloneStudio:
         self.restore_btn.pack(side=tk.LEFT, padx=4)
         self.any_fw_btn = tk.Button(btns, text="Load Any .UFW / .patch.json", command=self.load_any_firmware_or_patch, bg="#4527A0", fg="#FFF", font=("Sans", 10, "bold"), padx=10, pady=6)
         self.any_fw_btn.pack(side=tk.LEFT, padx=4)
+        self.openuv_pack_btn = tk.Button(btns, text="Pack Open-UV5R .BIN", command=self.pack_openuv5r_bin_dialog, bg="#00695C", fg="#FFF", font=("Sans", 10, "bold"), padx=10, pady=6)
+        self.openuv_pack_btn.pack(side=tk.LEFT, padx=4)
         self.flash_btn = tk.Button(btns, text="Step 2: Flash Radio Now (Locked - Run Test First)", command=self.run_real_flash, bg="#424242", fg="#999", state=tk.DISABLED, font=("Sans", 10, "bold"), padx=12, pady=6)
         self.flash_btn.pack(side=tk.RIGHT, padx=4)
 
@@ -2901,8 +2961,12 @@ class UV5RStandaloneStudio:
         p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("UFW", "*.ufw")])
         if not p: return
         try:
+            raw_u = open(p, "rb").read()
+            if inspect_ufw_kind(raw_u)[0] == "opensource":
+                messagebox.showinfo("Open-UV5R-Mini Firmware", "This .UFW is Open-UV5R-Mini open-source firmware. Use Tab 02 (Flash Deck) to test/flash it, or Tab 04 to upload a 128x128 boot logo.")
+                return
             cfg = VARIANTS[self.current_variant]
-            self.slots = read_ufw_themes(open(p, "rb").read(), self.stock_var.get().strip(), cfg["fallback_off"])
+            self.slots = read_ufw_themes(raw_u, self.stock_var.get().strip(), cfg["fallback_off"])
             self._refresh_theme_ui()
         except Exception as e:
             messagebox.showerror("Load Error", str(e))
@@ -2915,7 +2979,7 @@ class UV5RStandaloneStudio:
             proto = cfg.get("proto")
             if proto in ("tidradio", "uvk5"):
                 port = self.port_var.get().strip()
-                if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+                if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
                     messagebox.showerror("No Serial Port", f"Connect USB cable to your {cfg['label']} (powered ON normally) and click Refresh Ports.")
                     return
                 if not messagebox.askyesno("Write Display Theme", f"Write active '{self.slot_var.get()}' display theme directly to {cfg['label']} on {port}?"):
@@ -3002,7 +3066,7 @@ class UV5RStandaloneStudio:
         except Exception:
             pass
         if not ports:
-            ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
+            ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*") + glob.glob("/dev/rfcomm*")) + ["socket://127.0.0.1:5005"]
         return ports
 
     def refresh_ports(self):
@@ -3081,6 +3145,187 @@ class UV5RStandaloneStudio:
         except Exception as e:
             messagebox.showerror("Back to Stock Failed", str(e))
 
+    def _on_fw_source_change(self):
+        mode = self.fw_source_var.get()
+        self._lock_real_flash()
+        if mode.startswith("Open-UV5R"):
+            self.banner.configure(text="OPEN-UV5R-MINI SELECTED — Browse for firmware.bin / .ufw or Click Build Open-UV5R", bg="#283593", fg="#FFF")
+        elif mode.startswith("MM9PDY"):
+            cfg = VARIANTS[self.current_variant]
+            if not cfg.get("codeplug_only"):
+                pp = next((x for x in (os.path.join(STUDIO_DIR, cfg["to_stock"]), os.path.join(BUNDLE_DIR, "patches", cfg["to_stock"]), os.path.join(STUDIO_DIR, "to-stock", cfg["to_stock"]), os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini/firmware/" + cfg["to_stock"]), cfg["patch"], cfg["alt_patch"]) if os.path.exists(x)), "")
+                self.patch_var.set(pp)
+            self.banner.configure(text="MM9PDY PATCH SELECTED — Browse for .patch.json or Build Theme in Tab 01", bg="#263238", fg="#ECEFF1")
+        else:
+            self.banner.configure(text="CUSTOM FIRMWARE MODE — Browse for Any .UFW or .BIN Image", bg="#006064", fg="#FFF")
+    def pick_firmware_source(self):
+        mode = self.fw_source_var.get()
+        if mode.startswith("MM9PDY"):
+            p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select MM9PDY Patch JSON or .UFW", filetypes=[("Patch JSON or UFW", "*.patch.json *.json *.ufw"), ("All Files", "*.*")])
+            if not p: return
+            if p.lower().endswith(".ufw"):
+                self.fw_var.set(p); self._lock_real_flash(); self.run_test_flash(); return
+            self.patch_var.set(p); self._lock_real_flash()
+            try:
+                stock_p = self.stock_var.get().strip()
+                if os.path.exists(stock_p):
+                    built = apply_patch(json.load(open(p, encoding="utf-8")), open(stock_p, "rb").read())
+                    out_p = os.path.join(STUDIO_DIR, f"patched-{self.current_variant}.ufw")
+                    open(out_p, "wb").write(built); self.fw_var.set(out_p)
+                    self.banner.configure(text=f"APPLIED MM9PDY PATCH -> {os.path.basename(out_p)} (Run Step 1 Test)", bg="#006064", fg="#FFF")
+            except Exception as e:
+                messagebox.showerror("Patch Error", str(e))
+        elif mode.startswith("Open-UV5R"):
+            p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select Open-UV5R-Mini (.bin or .ufw)", filetypes=[("Open-UV5R Firmware", "*.bin *.ufw"), ("All Files", "*.*")])
+            if not p: return
+            self.patch_var.set(p); self._lock_real_flash()
+            if p.lower().endswith(".ufw"):
+                self.fw_var.set(p)
+                self.banner.configure(text=f"LOADED OPEN-UV5R .UFW -> {os.path.basename(p)} (Run Step 1 Test)", bg="#283593", fg="#FFF")
+            else:
+                try:
+                    stock_p = self.stock_var.get().strip()
+                    if not os.path.exists(stock_p):
+                        messagebox.showerror("Missing Stock Base", f"Select your {VARIANTS[self.current_variant]['label']} stock .ufw first.")
+                        return
+                    stock_b = open(stock_p, "rb").read(); loader_b = None
+                    if "ota.bin" not in ufw_files(stock_b)[1]:
+                        cfg = VARIANTS[self.current_variant]
+                        pp = next((x for x in (os.path.join(STUDIO_DIR, cfg["to_stock"]), os.path.join(BUNDLE_DIR, "patches", cfg["to_stock"]), os.path.join(STUDIO_DIR, "to-stock", cfg["to_stock"]), os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini/firmware/" + cfg["to_stock"]), cfg["patch"], cfg["alt_patch"]) if os.path.exists(x)), "")
+                        if os.path.exists(pp): loader_b = apply_patch(json.load(open(pp, encoding="utf-8")), stock_b)
+                    packed = pack_openuv5r_ufw(open(p, "rb").read(), stock_b, loader_b)
+                    out_p = os.path.join(STUDIO_DIR, f"openuv5r-packed-{self.current_variant}.ufw")
+                    open(out_p, "wb").write(packed); self.fw_var.set(out_p)
+                    self.banner.configure(text=f"PACKED OPEN-UV5R .UFW -> {os.path.basename(out_p)} (Run Step 1 Test)", bg="#283593", fg="#FFF")
+                except Exception as e:
+                    messagebox.showerror("Open-UV5R Pack Error", str(e))
+        else:
+            p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select Any Custom Firmware (.ufw or .bin)", filetypes=[("Firmware Image", "*.ufw *.bin"), ("All Files", "*.*")])
+            if p: self.patch_var.set(p); self.fw_var.set(p); self._lock_real_flash()
+    def open_openuv5r_builder_dialog(self):
+        if self.is_running: return
+        if VARIANTS[self.current_variant].get("codeplug_only"):
+            messagebox.showinfo("Select UV-5R Mini Target", "Switch TARGET to NRFB V0.05 (Mini 5), NRFB V0.04, or NRF V0.27 first.")
+            return
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root); dlg.withdraw(); dlg.title("Safe Open-UV5R-Mini Builder"); dlg.configure(bg=pal["bg"]); dlg.transient(self.root)
+        body = tk.Frame(dlg, bg=pal["panel"], padx=14, pady=10); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        cfg = VARIANTS[self.current_variant]
+        default_repo = os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini")
+        repo_var = tk.StringVar(value=default_repo if os.path.isdir(default_repo) else "")
+        tc_guess = next((c for c in (os.path.expanduser("~/pi32v2-llvm/bin"), os.path.expanduser("~/uv5r-mini-v005/pi32v2-llvm/bin"), "/opt/pi32v2-llvm/bin") if os.path.isdir(c)), "")
+        tc_var = tk.StringVar(value=tc_guess); debug_var = tk.BooleanVar(value=True)
+        r1 = tk.Frame(body, bg=pal["panel"]); r1.pack(fill=tk.X, pady=3)
+        tk.Label(r1, text="Open-UV5R Repo:", fg=pal["fg"], bg=pal["panel"], width=15, anchor="w").pack(side=tk.LEFT)
+        tk.Entry(r1, textvariable=repo_var, width=40, bg=pal["entry"], fg=pal["fg"]).pack(side=tk.LEFT, padx=4)
+        tk.Button(r1, text="Browse", command=lambda: repo_var.set(filedialog.askdirectory(parent=dlg) or repo_var.get())).pack(side=tk.LEFT)
+        r2 = tk.Frame(body, bg=pal["panel"]); r2.pack(fill=tk.X, pady=3)
+        tk.Label(r2, text="LLVM Toolchain:", fg=pal["fg"], bg=pal["panel"], width=15, anchor="w").pack(side=tk.LEFT)
+        tk.Entry(r2, textvariable=tc_var, width=40, bg=pal["entry"], fg=pal["fg"]).pack(side=tk.LEFT, padx=4)
+        tk.Button(r2, text="Browse", command=lambda: tc_var.set(filedialog.askdirectory(parent=dlg) or tc_var.get())).pack(side=tk.LEFT)
+        tk.Checkbutton(body, text="Enable PC Monitor & Remote Control (ENABLE_DEBUGGING=1)", variable=debug_var, bg=pal["panel"], fg=pal["accent"], selectcolor=pal["entry"]).pack(anchor="w", pady=4)
+        def build_src():
+            repo = repo_var.get().strip(); stock_p = self.stock_var.get().strip()
+            if not os.path.exists(os.path.join(repo, "Makefile")) or not os.path.exists(stock_p):
+                messagebox.showerror("Missing Files", "Select valid Open-UV5R-Mini repo and Stock .ufw first.", parent=dlg); return
+            b_tgt = "nrfb" if self.current_variant in ("nrfb", "nrfb05") else "all"
+            out_u = os.path.join(STUDIO_DIR, f"open-uv5r-mini-{self.current_variant}-built.ufw")
+            (dlg.grab_release(), dlg.destroy()); self.log.delete("1.0", tk.END)
+            self.banner.configure(text=f"BUILDING {b_tgt}...", bg="#1565C0", fg="#FFF")
+            def _bw():
+                self.is_running = True; self.root.after(0, lambda: self.pbar.start(12))
+                try:
+                    env = os.environ.copy(); tc = tc_var.get().strip()
+                    if os.path.isdir(tc): env["PATH"] = tc + os.pathsep + env.get("PATH", ""); env["TOOLCHAIN"] = tc
+                    cmd = ["make", b_tgt, "PYTHON=python3"] + (["ENABLE_DEBUGGING=1"] if debug_var.get() else [])
+                    proc = subprocess.Popen(cmd, cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    for ln in proc.stdout: self.root.after(0, self.append_log, ln)
+                    if proc.wait() != 0: raise RuntimeError(f"make {b_tgt} failed")
+                    bb = next((b for b in (os.path.join(repo, "build", "fw", "firmware-nrfb.bin" if b_tgt == "nrfb" else "firmware.bin"), os.path.join(repo, "build", "fw", "firmware.bin")) if os.path.exists(b)), None)
+                    stock_b = open(stock_p, "rb").read(); loader_b = None
+                    if "ota.bin" not in ufw_files(stock_b)[1]:
+                        pp = next((x for x in (os.path.join(STUDIO_DIR, cfg["to_stock"]), os.path.join(BUNDLE_DIR, "patches", cfg["to_stock"]), os.path.join(STUDIO_DIR, "to-stock", cfg["to_stock"]), os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini/firmware/" + cfg["to_stock"]), cfg["patch"], cfg["alt_patch"]) if os.path.exists(x)), "")
+                        if os.path.exists(pp): loader_b = apply_patch(json.load(open(pp, encoding="utf-8")), stock_b)
+                    packed = pack_openuv5r_ufw(open(bb, "rb").read(), stock_b, loader_b)
+                    open(out_u, "wb").write(packed)
+                    self.root.after(0, lambda: (self.fw_source_var.set("Open-UV5R-Mini (.bin/.ufw)"), self.patch_var.set(bb), self.fw_var.set(out_u)))
+                    self.is_running = False; self.root.after(50, self.run_test_flash)
+                except Exception as ex:
+                    err_s = str(ex); self.root.after(0, self.append_log, f"\n[BUILD ERROR] {err_s}\n")
+                finally:
+                    self.is_running = False; self.root.after(0, self.pbar.stop)
+            threading.Thread(target=_bw, daemon=True).start()
+        bf = tk.Frame(body, bg=pal["panel"]); bf.pack(fill=tk.X, pady=(6, 0))
+        tk.Button(bf, text="1. Compile & Pack (--port emu)", command=build_src, bg="#1565C0", fg="#FFF").pack(side=tk.LEFT)
+        tk.Button(bf, text="2. Pack Prebuilt .BIN", command=lambda: (dlg.grab_release(), dlg.destroy(), self.fw_source_var.set("Open-UV5R-Mini (.bin/.ufw)"), self.pick_firmware_source()), bg="#00695C", fg="#FFF").pack(side=tk.LEFT, padx=6)
+        tk.Button(bf, text="Cancel", command=lambda: (dlg.grab_release(), dlg.destroy())).pack(side=tk.RIGHT)
+        dlg.update_idletasks(); dlg.deiconify(); dlg.grab_set()
+    def _openuv_cmd(self, port: str, cmd_line: str, timeout: float = 3.5) -> list:
+        import serial
+        cmd_line = cmd_line if cmd_line.startswith("!") else "!" + cmd_line
+        with serial.serial_for_url(port, 115200, timeout=0.1) as ser:
+            ser.reset_input_buffer(); ser.write(b"\r\n" + cmd_line.encode("latin-1") + b"\r\n")
+            buf, out, end = b"", [], time.monotonic() + timeout
+            while time.monotonic() < end:
+                b = ser.read(256)
+                if b:
+                    buf += b
+                    while b"\n" in buf:
+                        ln, buf = buf.split(b"\n", 1); txt = ln.decode("latin-1", errors="replace").rstrip("\r")
+                        if txt.startswith("@"):
+                            out.append(txt)
+                            if txt == "@ok" or txt.startswith("@err"): return out
+            if not out: raise IOError("No '@' reply from radio.")
+            return out
+    def open_openuv5r_remote_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root); dlg.withdraw(); dlg.title("Open-UV5R-Mini Live Rig Control"); dlg.configure(bg=pal["bg"]); dlg.transient(self.root)
+        body = tk.Frame(dlg, bg=pal["panel"], padx=14, pady=10); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        out_box = tk.Text(body, width=64, height=12, bg=pal["log"], fg="#00E676", font=("Monospace", 9)); out_box.pack(fill=tk.X, pady=(0, 8))
+        def run_mon(c: str):
+            port = self.port_var.get().strip()
+            def _w():
+                try:
+                    lines = self._openuv_cmd(port, c)
+                    dlg.after(0, lambda: (out_box.delete("1.0", tk.END), out_box.insert(tk.END, "\n".join(lines) + "\n")))
+                except Exception as ex:
+                    err_s = str(ex); dlg.after(0, lambda m=err_s: (out_box.delete("1.0", tk.END), out_box.insert(tk.END, f"[ERROR] {m}\n")))
+            threading.Thread(target=_w, daemon=True).start()
+        r1 = tk.Frame(body, bg=pal["panel"]); r1.pack(fill=tk.X, pady=3)
+        for lbl, cs in [("Refresh State", "state"), ("Mirror LCD", "screen"), ("BK4819 Dump", "bkdump"), ("APRS Stat", "app stat")]:
+            tk.Button(r1, text=lbl, command=lambda x=cs: run_mon(x)).pack(side=tk.LEFT, padx=3)
+        r2 = tk.Frame(body, bg=pal["panel"]); r2.pack(fill=tk.X, pady=4)
+        for k in ("MENU", "UP", "DOWN", "EXIT", "VM", "AB", "LAMP", "EQ"):
+            tk.Button(r2, text=k, command=lambda key=k: run_mon(f"key {key} 120")).pack(side=tk.LEFT, padx=2)
+        tk.Button(body, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy())).pack(anchor="e", pady=(6, 0))
+        dlg.update_idletasks(); dlg.deiconify(); dlg.grab_set(); run_mon("state")
+    def open_openuv5r_apps_dialog(self):
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root); dlg.withdraw(); dlg.title("Open-UV5R-Mini App Manager (!up)"); dlg.configure(bg=pal["bg"]); dlg.transient(self.root)
+        body = tk.Frame(dlg, bg=pal["panel"], padx=14, pady=10); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        info_lbl = tk.Label(body, text="Click 'Query Radio (!up info)' with Open-UV5R-Mini ON.", fg=pal["fg"], bg=pal["panel"]); info_lbl.pack(anchor="w", pady=(0, 6))
+        atree = ttk.Treeview(body, columns=("at", "id", "size", "name"), show="headings", height=8)
+        for cid, lbl, w in [("at", "Addr", 85), ("id", "ID", 45), ("size", "Size", 85), ("name", "App Name", 210)]:
+            atree.heading(cid, text=lbl); atree.column(cid, width=w, anchor="center" if cid != "name" else "w")
+        atree.pack(fill=tk.X, pady=4)
+        def query_apps():
+            port = self.port_var.get().strip()
+            def _w():
+                try:
+                    lines = self._openuv_cmd(port, "up info", 5.0)
+                    sys_l = next((l for l in lines if l.startswith("@sys ")), "")
+                    mods = [l.split() for l in lines if l.startswith("@mod ")]
+                    def _ui():
+                        atree.delete(*atree.get_children()); info_lbl.configure(text=sys_l or "Connected", fg="#00E676")
+                        for m in mods: atree.insert("", tk.END, iid=m[1], values=(f"0x{m[1]}", int(m[2], 16), f"{int(m[3], 16):,}", " ".join(m[5:])))
+                    dlg.after(0, _ui)
+                except Exception as ex:
+                    err_s = str(ex); dlg.after(0, lambda m=err_s: info_lbl.configure(text=f"[ERROR] {m}", fg="#FF3B5C"))
+            threading.Thread(target=_w, daemon=True).start()
+        bf = tk.Frame(body, bg=pal["panel"]); bf.pack(fill=tk.X, pady=(6, 0))
+        tk.Button(bf, text="Query Radio (!up info)", command=query_apps).pack(side=tk.LEFT)
+        tk.Button(bf, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy())).pack(side=tk.RIGHT)
+        dlg.update_idletasks(); dlg.deiconify(); dlg.grab_set(); query_apps()
     def pick_patch(self):
         p = filedialog.askopenfilename(initialdir=STUDIO_DIR, filetypes=[("Patch JSON", "*.json")])
         if p: self.patch_var.set(p); self._lock_real_flash()
@@ -3096,6 +3341,38 @@ class UV5RStandaloneStudio:
             self.banner.configure(text=f"LOADED: {desc}", bg="#283593" if fw_kind == "opensource" else "#006064", fg="#FFF")
         except Exception:
             pass
+
+    def pack_openuv5r_bin_dialog(self):
+        if self.is_running:
+            return
+        if VARIANTS[self.current_variant].get("codeplug_only"):
+            messagebox.showinfo("Select UV-5R Mini Target", "Switch TARGET to NRFB V0.05 (Mini 5), NRFB V0.04, or NRF V0.27 first.")
+            return
+        p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select Open-UV5R-Mini firmware.bin", filetypes=[("Open-UV5R Binary", "*.bin"), ("All Files", "*.*")])
+        if not p:
+            return
+        try:
+            stock_p = self.stock_var.get().strip()
+            if not os.path.exists(stock_p):
+                messagebox.showerror("Missing Stock Base", f"Select your {VARIANTS[self.current_variant]['label']} stock .ufw file first.")
+                return
+            stock_b = open(stock_p, "rb").read()
+            loader_b = None
+            _, sfiles = ufw_files(stock_b)
+            if "ota.bin" not in sfiles:
+                patch_p = self.patch_var.get().strip()
+                if os.path.exists(patch_p):
+                    loader_b = apply_patch(json.load(open(patch_p, encoding="utf-8")), stock_b)
+            packed = pack_openuv5r_ufw(open(p, "rb").read(), stock_b, loader_b)
+            out_p = os.path.join(STUDIO_DIR, f"openuv5r-packed-{self.current_variant}.ufw")
+            open(out_p, "wb").write(packed)
+            self.fw_var.set(out_p)
+            self._lock_real_flash()
+            self.banner.configure(text="PACKED OPEN-UV5R-MINI .UFW — Running Emulator Dry-Run...", bg="#283593", fg="#FFF")
+            self.append_log(f"=== PACKED OPEN-UV5R-MINI .BIN -> .UFW ===\nSource: {os.path.basename(p)}\nOutput: {os.path.basename(out_p)}\n\n")
+            self.run_test_flash()
+        except Exception as e:
+            messagebox.showerror("Open-UV5R Pack Failed", str(e))
 
     def load_any_firmware_or_patch(self):
         if self.is_running:
@@ -3197,7 +3474,7 @@ class UV5RStandaloneStudio:
             if self.verified_fw != fw or not os.path.exists(fw):
                 return
             port = self.port_var.get().strip()
-            if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
                 messagebox.showerror("No Serial Port", "Connect USB cable, put radio in bootloader mode, and click Refresh Ports.")
                 return
             if not messagebox.askyesno("Confirm .BIN Firmware Flash", f"Flash {os.path.basename(fw)} to {cfg['label']} on {port}?\n\nEnsure radio was powered ON while holding [PTT]."):
@@ -3229,7 +3506,7 @@ class UV5RStandaloneStudio:
         stock, fw = self._validate_files()
         if not stock or self.verified_fw != fw: return
         port = self.port_var.get()
-        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+        if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
             messagebox.showerror("No Serial Port", "Put radio in UPDATE mode and click Refresh Ports.")
             return
         fw_kind, _ = inspect_ufw_kind(open(fw, "rb").read())
@@ -3717,7 +3994,7 @@ class UV5RStandaloneStudio:
                     if sys.platform.startswith("win"):
                         import winsound; winsound.PlaySound(tmp.name, winsound.SND_FILENAME)
                     else:
-                        for cmd in (["aplay", "-q", tmp.name], ["paplay", tmp.name]):
+                        for cmd in (["pw-play", tmp.name], ["paplay", tmp.name], ["aplay", "-q", tmp.name], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", tmp.name]):
                             try:
                                 if subprocess.run(cmd, check=False).returncode == 0: break
                             except FileNotFoundError: pass
@@ -3823,7 +4100,7 @@ class UV5RStandaloneStudio:
                     if sys.platform.startswith("win"):
                         import winsound; winsound.PlaySound(tmp.name, winsound.SND_FILENAME)
                     else:
-                        for cmd in (["aplay", "-q", tmp.name], ["paplay", tmp.name]):
+                        for cmd in (["pw-play", tmp.name], ["paplay", tmp.name], ["aplay", "-q", tmp.name], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", tmp.name]):
                             try:
                                 if subprocess.run(cmd, check=False).returncode == 0: break
                             except FileNotFoundError: pass
@@ -3904,12 +4181,12 @@ class UV5RStandaloneStudio:
                 self.cp_sparse[addr] = on_v if var.get() else off_v
             if write_usb:
                 port = self.port_var.get().strip()
-                if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+                if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
                     messagebox.showerror("No Serial Port", "Connect USB cable with radio ON normally.", parent=dlg)
                     return
                 try:
                     import serial
-                    with serial.Serial(port, 115200, timeout=1.5) as ser:
+                    with serial.serial_for_url(port, 115200, timeout=1.5) as ser:
                         cp_handshake(ser)
                         cp_key = detect_cp_key(ser)
                         cp_write_range(ser, 0x9000, 0x9040, bytes(self.cp_sparse), lambda _m: None, cp_key)
@@ -4130,7 +4407,7 @@ class UV5RStandaloneStudio:
             p_type = VARIANTS[self.current_variant].get("proto")
             if p_type in ("uvk5", "tidradio"):
                 port = self.port_var.get().strip()
-                if (port.startswith("/dev/") or port.upper().startswith("COM")) and messagebox.askyesno(
+                if (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))) and messagebox.askyesno(
                     "Sync Settings Over USB?",
                     f"Write updated Squelch, Save, VOX, Backlight & Beep settings directly to {VARIANTS[self.current_variant]['label']} on {port}?",
                     parent=dlg
@@ -4143,7 +4420,7 @@ class UV5RStandaloneStudio:
                         bl_v = self.cp_sparse[0x9003]
                         rb_v = self.cp_sparse[0x900D]
                         if p_type == "uvk5":
-                            with serial.Serial(port, 38400, timeout=1.5) as ser:
+                            with serial.serial_for_url(port, 38400, timeout=1.5) as ser:
                                 uvk5_handshake(ser)
                                 blk = uvk5_read_eeprom(ser, 0x0E70, 0x0E90, lambda _m: None)
                                 blk[0x00] = min(9, sq_v)
@@ -4153,7 +4430,7 @@ class UV5RStandaloneStudio:
                                 blk[0x09] = min(2, rb_v)
                                 uvk5_write_eeprom(ser, 0x0E70, 0x0E90, bytes(blk), lambda _m: None)
                         else:
-                            with serial.Serial(port, 38400, timeout=1.5) as ser:
+                            with serial.serial_for_url(port, 38400, timeout=1.5) as ser:
                                 td_handshake(ser)
                                 blk = td_read_blocks(ser, 0x1C00, 0x1C20, lambda _m: None)
                                 blk[0x00] = min(9, sq_v)
@@ -4547,7 +4824,7 @@ class UV5RStandaloneStudio:
 
         def write_cal_to_radio():
             port = self.port_var.get().strip()
-            if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
                 messagebox.showerror("No Serial Port", "Connect USB cable with radio ON normally.", parent=dlg)
                 return
             if not messagebox.askyesno("Write Calibration to Radio", "Auto-backup current 0xF000 calibration first and write tuned values to radio?", parent=dlg):
@@ -4555,7 +4832,7 @@ class UV5RStandaloneStudio:
             def worker():
                 try:
                     import serial
-                    with serial.Serial(port, 115200, timeout=1.5) as ser:
+                    with serial.serial_for_url(port, 115200, timeout=1.5) as ser:
                         cp_handshake(ser)
                         cp_key = detect_cp_key(ser)
                         full_tmp = bytearray(0x10000)
@@ -5261,7 +5538,7 @@ class UV5RStandaloneStudio:
         if self.is_running:
             return
         port = self.port_var.get().strip()
-        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+        if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
             messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh.")
             return
         self.cp_log.delete("1.0", tk.END)
@@ -5273,7 +5550,7 @@ class UV5RStandaloneStudio:
                 import serial
                 buf = bytearray(b"\xFF" * CP_SIZE)
                 if VARIANTS[self.current_variant].get("proto") == "uv5r_classic":
-                    with serial.Serial(port, 9600, timeout=1.5) as ser:
+                    with serial.serial_for_url(port, 9600, timeout=1.5) as ser:
                         ident = uv5r_classic_handshake(ser)
                         self.root.after(0, self._cp_append, f"Connected to Baofeng {ident} (9600 baud)!")
                         raw_c = uv5r_classic_read(ser, 0x0000, 0x1800, lambda m: self.root.after(0, self._cp_append, m))
@@ -5295,7 +5572,7 @@ class UV5RStandaloneStudio:
                     self.root.after(0, lambda: self.cp_banner.configure(text="UV-5R CLASSIC CHANNELS DOWNLOADED — Edit Below or Save .CSV/.IMG!", bg="#2E7D32", fg="#FFF"))
                     return
                 if VARIANTS[self.current_variant].get("proto") == "tidradio":
-                    with serial.Serial(port, 38400, timeout=1.5) as ser:
+                    with serial.serial_for_url(port, 38400, timeout=1.5) as ser:
                         ident = td_handshake(ser)
                         self.root.after(0, self._cp_append, f"Connected to Tidradio ({ident}) over USB-C!")
                         raw_td = td_read_blocks(ser, 0x0000, 0x1E00, lambda m: self.root.after(0, self._cp_append, m))
@@ -5317,7 +5594,7 @@ class UV5RStandaloneStudio:
                     self.root.after(0, lambda: self.cp_banner.configure(text="TIDRADIO CHANNELS DOWNLOADED — Edit Below or Save .CSV/.IMG!", bg="#2E7D32", fg="#FFF"))
                     return
                 if VARIANTS[self.current_variant].get("proto") == "uvk5":
-                    with serial.Serial(port, 38400, timeout=1.5) as ser:
+                    with serial.serial_for_url(port, 38400, timeout=1.5) as ser:
                         fw_ver = uvk5_handshake(ser)
                         self.root.after(0, self._cp_append, f"Connected to Quansheng UV-K5/K6! Firmware: {fw_ver}")
                         raw_k5 = uvk5_read_eeprom(ser, 0x0000, 0x1E00, lambda m: self.root.after(0, self._cp_append, m))
@@ -5349,7 +5626,7 @@ class UV5RStandaloneStudio:
                     self.root.after(0, self._cp_append, "[SUCCESS] Quansheng UV-K5/K6 channels downloaded into editor!")
                     self.root.after(0, lambda: self.cp_banner.configure(text="UV-K5 CHANNELS DOWNLOADED — Edit Below or Save .CSV/.IMG!", bg="#2E7D32", fg="#FFF"))
                     return
-                with serial.Serial(port, 115200, timeout=1.5) as ser:
+                with serial.serial_for_url(port, 115200, timeout=1.5) as ser:
                     _, model = cp_handshake(ser)
                     cp_key = detect_cp_key(ser)
                     self.root.after(0, self._cp_append, f"Connected! Model: {model[6:10]!r} | Key: {cp_key!r}")
@@ -5376,7 +5653,7 @@ class UV5RStandaloneStudio:
         if self.is_running:
             return
         port = self.port_var.get().strip()
-        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+        if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
             messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh.")
             return
         if not messagebox.askyesno("Confirm Write to Radio", f"Write current channels & settings to radio on {port}?\n\nCalibration (0xF000+) is never touched."):
@@ -5390,7 +5667,7 @@ class UV5RStandaloneStudio:
             try:
                 import serial
                 if VARIANTS[self.current_variant].get("proto") == "uv5r_classic":
-                    with serial.Serial(port, 9600, timeout=2.0) as ser:
+                    with serial.serial_for_url(port, 9600, timeout=2.0) as ser:
                         ident = uv5r_classic_handshake(ser)
                         self.root.after(0, self._cp_append, f"Connected to Baofeng {ident}. Reading current EEPROM...")
                         c_buf = uv5r_classic_read(ser, 0x0000, 0x1800, lambda _m: None)
@@ -5417,7 +5694,7 @@ class UV5RStandaloneStudio:
                     self.root.after(0, lambda: messagebox.showinfo("Write Complete", "Baofeng UV-5R / BF-F8HP 128 channels written! Reboot radio to apply."))
                     return
                 if VARIANTS[self.current_variant].get("proto") == "tidradio":
-                    with serial.Serial(port, 38400, timeout=2.0) as ser:
+                    with serial.serial_for_url(port, 38400, timeout=2.0) as ser:
                         ident = td_handshake(ser)
                         self.root.after(0, self._cp_append, f"Connected to Tidradio ({ident}). Reading current EEPROM...")
                         td_buf = td_read_blocks(ser, 0x0000, 0x1E00, lambda _m: None)
@@ -5445,7 +5722,7 @@ class UV5RStandaloneStudio:
                     self.root.after(0, lambda: messagebox.showinfo("Write Complete", "Tidradio TD-H3/H8 channels written! Power cycle the radio to apply."))
                     return
                 if VARIANTS[self.current_variant].get("proto") == "uvk5":
-                    with serial.Serial(port, 38400, timeout=2.0) as ser:
+                    with serial.serial_for_url(port, 38400, timeout=2.0) as ser:
                         fw_ver = uvk5_handshake(ser)
                         self.root.after(0, self._cp_append, f"Connected to Quansheng UV-K5/K6 ({fw_ver}). Reading current EEPROM...")
                         k5_buf = uvk5_read_eeprom(ser, 0x0000, 0x1E00, lambda _m: None)
@@ -5474,7 +5751,7 @@ class UV5RStandaloneStudio:
                     self.root.after(0, lambda: self.cp_banner.configure(text="UV-K5 WRITE COMPLETE — Reboot Radio to Apply!", bg="#2E7D32", fg="#FFF"))
                     self.root.after(0, lambda: messagebox.showinfo("Write Complete", "Quansheng UV-K5/K6 channels written! Reboot the radio to apply."))
                     return
-                with serial.Serial(port, 115200, timeout=2.0) as ser:
+                with serial.serial_for_url(port, 115200, timeout=2.0) as ser:
                     cp_handshake(ser)
                     cp_key = detect_cp_key(ser)
                     cp_write_range(ser, 0x0000, 0x8040, sparse, lambda m: self.root.after(0, self._cp_append, m), cp_key)
@@ -5499,7 +5776,7 @@ class UV5RStandaloneStudio:
         if self.is_running:
             return
         port = self.port_var.get().strip()
-        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+        if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
             messagebox.showerror("No Serial Port", "Connect USB cable with radio powered ON normally and click Refresh.")
             return
         out_p = filedialog.asksaveasfilename(
@@ -5521,7 +5798,7 @@ class UV5RStandaloneStudio:
                 import serial
                 p_type = VARIANTS[self.current_variant].get("proto")
                 if p_type == "uvk5":
-                    with serial.Serial(port, 38400, timeout=1.5) as ser:
+                    with serial.serial_for_url(port, 38400, timeout=1.5) as ser:
                         fw_v = uvk5_handshake(ser)
                         self.root.after(0, self._cp_append, f"Connected to Quansheng UV-K5/K6 ({fw_v}). Dumping full 8KB EEPROM (0x0000-0x1FFF + 0x1E00 calibration)...")
                         dump = uvk5_read_eeprom(ser, 0x0000, 0x2000, lambda m: self.root.after(0, self._cp_append, m))
@@ -5531,7 +5808,7 @@ class UV5RStandaloneStudio:
                     self.root.after(0, lambda: self.cp_banner.configure(text="QUANSHENG 8KB CALIBRATION RESCUE BACKUP COMPLETE!", bg="#2E7D32", fg="#FFF"))
                     return
                 elif p_type == "tidradio":
-                    with serial.Serial(port, 38400, timeout=1.5) as ser:
+                    with serial.serial_for_url(port, 38400, timeout=1.5) as ser:
                         ident = td_handshake(ser)
                         self.root.after(0, self._cp_append, f"Connected to Tidradio ({ident}). Dumping full 8KB EEPROM (0x0000-0x1FFF + 0x1E00 calibration)...")
                         dump = td_read_blocks(ser, 0x0000, 0x2000, lambda m: self.root.after(0, self._cp_append, m))
@@ -5541,7 +5818,7 @@ class UV5RStandaloneStudio:
                     self.root.after(0, lambda: self.cp_banner.configure(text="TIDRADIO 8KB CALIBRATION RESCUE BACKUP COMPLETE!", bg="#2E7D32", fg="#FFF"))
                     return
                 full_buf = bytearray(b"\xFF" * 0x10000)
-                with serial.Serial(port, 115200, timeout=1.5) as ser:
+                with serial.serial_for_url(port, 115200, timeout=1.5) as ser:
                     _, model = cp_handshake(ser)
                     cp_key = detect_cp_key(ser)
                     self.root.after(0, self._cp_append, f"Connected! Model: {model[6:10]!r} | Key: {cp_key!r}")
@@ -5568,7 +5845,7 @@ class UV5RStandaloneStudio:
         if self.is_running:
             return
         port = self.port_var.get().strip()
-        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+        if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
             messagebox.showwarning("No USB Cable Detected", "No USB serial port found.\n\n1. Plug the K1 USB cable into your PC.\n2. Push the 2-pin K1 plug firmly into the radio until it clicks.\n3. Click Refresh.")
             return
 
@@ -5583,7 +5860,7 @@ class UV5RStandaloneStudio:
                 # 1. Probe 115200 baud Normal Codeplug Mode
                 self.root.after(0, self._cp_append, f"[1/2] Probing {port} at 115200 baud (Normal Power-On Mode)...")
                 try:
-                    with serial.Serial(port, 115200, timeout=0.6) as ser:
+                    with serial.serial_for_url(port, 115200, timeout=0.6) as ser:
                         ser.reset_input_buffer()
                         ser.write(b"PROGRAMCOLORPROU")
                         if ser.read(1) == b"\x06":
@@ -5603,7 +5880,7 @@ class UV5RStandaloneStudio:
                 for b_rate in (9600, 19200):
                     self.root.after(0, self._cp_append, f"[2/2] Probing {port} at {b_rate} baud (Bootloader UPDATE... Mode)...")
                     try:
-                        with serial.Serial(port, b_rate, timeout=0.6) as ser:
+                        with serial.serial_for_url(port, b_rate, timeout=0.6) as ser:
                             ser.reset_input_buffer()
                             ser.write(frame(CMD_PING))
                             raw = ser.read(64)
@@ -5717,7 +5994,8 @@ class UV5RStandaloneStudio:
         tk.Label(macro_bar, text="MACROS:", fg="#00E5FF", bg="#12161F", font=("Monospace", 8, "bold")).pack(side=tk.LEFT, padx=(0, 6))
         for m_lbl, m_hex in [
             ("Mini Handshake (115k)", "50 52 4F 47 52 41 4D 43 4F 4C 4F 52 50 52 4F 55"),
-            ("Query Ident (0x02)", "02"),
+            ("Open-UV5R Logo ('Q')", "51 00 00 10"),
+            ("Open-UV5R Zones (0xC000)", "52 C0 00 10"),
             ("Classic UV-5R (9600)", "50 BB FF 20 12 07 25"),
             ("Tidradio (38400)", "50 52 4F 47 52 41 4D"),
             ("Exit Prog ('E')", "45"),
@@ -5757,13 +6035,13 @@ class UV5RStandaloneStudio:
             return
 
         port = self.port_var.get().strip()
-        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+        if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
             messagebox.showerror("No Serial Port", "Select a valid USB serial port first.")
             return
         baud = int(self.term_baud_var.get() or 115200)
         try:
             import serial
-            self.term_ser = serial.Serial(port, baud, timeout=0.1)
+            self.term_ser = serial.serial_for_url(port, baud, timeout=0.1)
         except Exception as ex:
             messagebox.showerror("Serial Open Failed", f"Could not open {port} @ {baud}:\n{ex}")
             return
@@ -5831,6 +6109,10 @@ class UV5RStandaloneStudio:
         wrap.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
 
         sections = [
+            ("0 // OPEN-UV5R-MINI LIVE CONTROL & APP MANAGER (MINI-5 / NRF / NRFB)", [
+                ("Open-UV5R Live Rig Deck", "Live LCD screen mirror, VFO/RSSI state, virtual keypad (!key) & BK4819 telemetry.", self.open_openuv5r_remote_dialog),
+                ("Open-UV5R App Manager (!up)", "Inspect installed mini-apps on your Mini-5 & flash layout over USB/BLE.", self.open_openuv5r_apps_dialog),
+            ]),
             ("1 // RF & SATELLITE FIELD OPERATIONS", [
                 ("ISS & FM Satellite Doppler", "Generate 5 Doppler-compensated pass channels (AOS -> LOS) & write directly to radio.", self.open_satellite_doppler_dialog),
                 ("Local Repeater Lookup", "Find nearby 2m/70cm repeaters by ZIP or city via HearHam & auto-build a Zone.", self.open_repeater_lookup_dialog),
@@ -5896,7 +6178,7 @@ class UV5RStandaloneStudio:
             ext_lbl = "128x64 1-bit UV-K5" if p_type == "uvk5" else "160x128 RGB565 Tidradio"
             out_p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".bin", initialfile=f"boot_logo_{self.current_variant}.bin", filetypes=[(f"{ext_lbl} Logo Binary", "*.bin")])
             if not out_p: return
-            payload = rgb565_128_to_uvk5_128x64(self.logo_buf) if p_type == "uvk5" else rgb565_128_to_td_160x128(self.logo_buf)
+            payload = rgb565_128_to_uvk5_128x64(self.logo_pix) if p_type == "uvk5" else rgb565_128_to_td_160x128(self.logo_pix)
             open(out_p, "wb").write(payload)
             self._logo_append(f"[SUCCESS] Saved {ext_lbl} logo ({len(payload):,} bytes) -> {os.path.basename(out_p)}")
             return
@@ -5916,7 +6198,7 @@ class UV5RStandaloneStudio:
     def download_logo_from_radio(self):
         if self.is_running: return
         port = self.port_var.get().strip()
-        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+        if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
             messagebox.showerror("No Serial Port", "Connect cable with radio ON normally and click Refresh Ports.")
             return
         self.logo_log.delete("1.0", tk.END)
@@ -5926,7 +6208,7 @@ class UV5RStandaloneStudio:
             self.is_running = True
             try:
                 import serial
-                with serial.Serial(port, 115200, timeout=1.5) as ser:
+                with serial.serial_for_url(port, 115200, timeout=1.5) as ser:
                     pic_hello(ser)
                     pix = pic_read_all(ser, lambda m: self.root.after(0, self._logo_append, m))
                     ser.write(b"E")
@@ -5954,10 +6236,10 @@ class UV5RStandaloneStudio:
         if p_type == "uvk5":
             if self.is_running: return
             port = self.port_var.get().strip()
-            if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+            if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
                 messagebox.showerror("No Serial Port", "Connect USB cable with UV-K5/K6 powered ON normally.")
                 return
-            logo_1k = (b"\x00" * 1024) if is_clear else rgb565_128_to_uvk5_128x64(self.logo_buf)
+            logo_1k = (b"\x00" * 1024) if is_clear else rgb565_128_to_uvk5_128x64(self.logo_pix)
             self.logo_banner.configure(text=f"{'CLEARING' if is_clear else 'UPLOADING'} 128x64 LOGO ON QUANSHENG ({port})...", bg="#E65100", fg="#FFF")
             def k5_logo_worker():
                 self.is_running = True
@@ -5980,7 +6262,7 @@ class UV5RStandaloneStudio:
 
         if self.is_running: return
         port = self.port_var.get().strip()
-        if not (port.startswith("/dev/") or port.upper().startswith("COM")):
+        if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
             messagebox.showerror("No Serial Port", "Connect cable with radio ON normally and click Refresh Ports.")
             return
         action = "clear the boot logo" if is_clear else "upload this 128x128 boot logo"
@@ -5994,7 +6276,7 @@ class UV5RStandaloneStudio:
             self.is_running = True
             try:
                 import serial
-                with serial.Serial(port, 115200, timeout=2.0) as ser:
+                with serial.serial_for_url(port, 115200, timeout=2.0) as ser:
                     pic_hello(ser)
                     pic_write_all(ser, pix_copy, lambda m: self.root.after(0, self._logo_append, m))
                     ser.write(b"E")
@@ -6155,7 +6437,7 @@ class UV5RStandaloneStudio:
             for child in widget.winfo_children():
                 walk(child)
 
-        for tab in (self.tab_theme, self.tab_flash, self.tab_cp, self.tab_logo):
+        for tab in (self.tab_theme, self.tab_flash, self.tab_cp, self.tab_logo, self.tab_term, self.tab_extra):
             tab.configure(bg=pal["bg"])
             walk(tab)
 
