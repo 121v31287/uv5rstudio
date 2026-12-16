@@ -23,6 +23,11 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.40.0
+
+- **Dual-Stack Open-UV5R-Mini & MM9PDY Support (Tab 02):** Added a firmware source selector (`MM9PDY Patch (.json)`, `Open-UV5R-Mini (.bin/.ufw)`, `Any Custom (.ufw/.bin)`), an integrated **Safe Open-UV5R-Mini Builder** (`make nrfb` / `make all` with automatic Mini-5 `nrfb05` V0.05 loader packing and `--port emu` verification), and an NRFB AM receive patch (`patches/openuv5r-nrfb-am-fix.patch`).
+- **Open-UV5R-Mini Live Rig Deck & App Manager (Tab 06):** Added live serial/BLE rig control (`!state`, `!screen` LCD mirror, virtual keypad `!key`, `!bkdump`) and an external flash App Manager (`!up info`) for `UV-5R-Mini-Apps`.
+
 ## What's New in v1.39.0
 - **Dedicated `06 // EXTRA TOOLS` Tab & Decluttered Tab 03:** Moved optional field utilities, audio/CW generators, and hardware toggle matrices into their own organized 3-section launch deck (`06 // EXTRA TOOLS`), keeping Tab 03 focused purely on channel and codeplug editing.
 
