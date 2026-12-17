@@ -1,6 +1,8 @@
 # UV-5R Studio // RF & Firmware Workstation
 
-A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing themes, flashing verified firmware, managing channels, and uploading boot logos across multiple handheld radios. Massively Coded with the help from AI based on the problems Radio users have openly complained about. Have complaints? Suggestions? Ideas? Contributions? Gripes? Let me know. I want this application to do it all. NOTE: I HAVE NOT GOTTEN AM WORKING. WE'RE TRYING BUT IT IS HARDER THAN I THOUGHT. Hopefully in the future
+A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing themes, flashing verified firmware, managing channels, and uploading boot logos across multiple handheld radios. Massively Coded with the help from AI based on the problems Radio users have openly complained about. Have complaints? Suggestions? Ideas? Contributions? Gripes? Let me know. I want this application to do it all. 
+
+NOTE: I HAVE NOT GOTTEN AM WORKING, Contrary to what it says further down the readme. WE'RE TRYING BUT IT IS HARDER THAN I THOUGHT. Hopefully in the future
 
 ## Screenshots
 
