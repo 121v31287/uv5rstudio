@@ -3304,6 +3304,7 @@ class UV5RStandaloneStudio:
         dlg = tk.Toplevel(self.root); dlg.withdraw(); dlg.title("Open-UV5R-Mini App Manager (!up)"); dlg.configure(bg=pal["bg"]); dlg.transient(self.root)
         body = tk.Frame(dlg, bg=pal["panel"], padx=14, pady=10); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
         info_lbl = tk.Label(body, text="Click 'Query Radio (!up info)' with Open-UV5R-Mini ON.", fg=pal["fg"], bg=pal["panel"]); info_lbl.pack(anchor="w", pady=(0, 6))
+        tk.Button(self, text="Install Mini App", command=lambda: open_mini_app_installer_dialog(self)).pack(side="left", padx=4)
         atree = ttk.Treeview(body, columns=("at", "id", "size", "name"), show="headings", height=8)
         for cid, lbl, w in [("at", "Addr", 85), ("id", "ID", 45), ("size", "Size", 85), ("name", "App Name", 210)]:
             atree.heading(cid, text=lbl); atree.column(cid, width=w, anchor="center" if cid != "name" else "w")
@@ -6539,3 +6540,55 @@ if __name__ == "__main__":
         root.deiconify()
         UV5RStandaloneStudio(root)
         root.mainloop()
+
+
+def open_mini_app_installer_dialog(parent, default_port="/dev/ttyUSB0"):
+    """Pick any single-file app from ~/uv5r-mini-v005/UV-5R-Mini-Apps and install via !up xmod."""
+    import json, os, threading
+    import tkinter as tk
+    from tkinter import ttk, messagebox
+
+    apps_repo = os.path.expanduser("~/uv5r-mini-v005/UV-5R-Mini-Apps")
+    choices = []
+    if os.path.isdir(apps_repo):
+        for name in sorted(os.listdir(apps_repo)):
+            mf = os.path.join(apps_repo, name, "manifest.json")
+            if os.path.isfile(mf):
+                try:
+                    data = json.load(open(mf, encoding="utf-8"))
+                    if isinstance(data.get("source"), str) and not data.get("needs"):
+                        choices.append(name)
+                except Exception:
+                    pass
+
+    win = tk.Toplevel(parent)
+    win.title("Install UV-5R-Mini App (External Flash Shelf)")
+    win.geometry("460x240")
+    tk.Label(win, text="Select App Folder (UV-5R-Mini-Apps):").pack(anchor="w", padx=12, pady=(12, 2))
+    app_var = tk.StringVar(value=choices[0] if choices else "")
+    ttk.Combobox(win, textvariable=app_var, values=choices, state="readonly").pack(fill="x", padx=12)
+
+    tk.Label(win, text="Serial Port (Radio ON normally):").pack(anchor="w", padx=12, pady=(10, 2))
+    port_var = tk.StringVar(value=default_port)
+    tk.Entry(win, textvariable=port_var).pack(fill="x", padx=12)
+
+    log_var = tk.StringVar(value="Ready. Press MENU on the radio when prompted.")
+    tk.Label(win, textvariable=log_var, wraplength=430, justify="left").pack(anchor="w", padx=12, pady=10)
+
+    def run_install():
+        folder = app_var.get().strip()
+        port = port_var.get().strip()
+        if not folder or not port:
+            return
+        btn.config(state="disabled")
+        def worker():
+            try:
+                install_mini_app_xmod(port, folder, status_cb=lambda m: win.after(0, log_var.set, str(m)))
+            except Exception as exc:
+                win.after(0, lambda e=exc: messagebox.showerror("App Install Error", str(e)))
+            finally:
+                win.after(0, lambda: btn.config(state="normal"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    btn = tk.Button(win, text="Build & Install to Shelf (!up xmod)", command=run_install)
+    btn.pack(pady=(0, 12))

@@ -9,3 +9,4 @@ build/
 dist/
 *.spec
 *.bak*
+userapps_build/

@@ -10,6 +10,9 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 - **04 // Boot Logo:** ![Boot Logo](boot_logo.png)
 - **05 // Credits & Inspiration:** ![Credits](credits.png)
 
+- **05 // Serial Console:**![Serial Console](https://github.com/121v31287/uv5rstudio/raw/main/serial_console.png)
+- **06 // Extra Tools:**![Extra Tools](https://github.com/121v31287/uv5rstudio/raw/main/extra_tools.png)
+
 ## Supported Radios
 
 - **Baofeng UV-5R Mini / Mini-5** (`NRFB V0.05`, `NRFB V0.04`, `NRF V0.27`): Full 6-slot RGB565 theme editor, emulated dry-run flasher, 999-channel codeplug editor, MM9PDY zones, 64KB calibration backup, and boot logo uploader.
