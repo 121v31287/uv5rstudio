@@ -28,6 +28,12 @@ NOTE: I HAVE NOT GOTTEN AM WORKING, Contrary to what it says further down the re
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.41.0
+
+- **Open-UV5R-Mini Theme Studio & Live 128x128 LCD Preview (Tab 01):** Added a **Theme Firmware Target** switcher (`MM9PDY / Stock Patch` vs. `Open-UV5R-Mini (src/ui/theme.h)`) with all 10 `RGB565` `COLOR_*` macros, built-in presets, custom palette save/delete (`~/.uv5rstudio_ui.json`), `.json` theme import/export, and a 2x scaled preview canvas (`Home (RX)`, `TX + Mic Bar`, and `Menu List`) using privacy-safe sample channels.
+- **One-Click Theme Rebuild & Tab 02 Hand-Off:** Clicking **Apply & Rebuild Mini-5 (nrfb05)** writes `src/ui/theme.h` (backing up `theme.h.orig` once), builds `make nrfb`, packs `open-uv5r-mini-nrfb05.ufw`, verifies via `--port emu`, populates Tab 02's flash fields, and switches straight to **02 // FLASH DECK**.
+- **External Flash Shelf App Installer (`!up xmod`):** Added `install_mini_app_xmod()` and `open_mini_app_installer_dialog()` to compile single-file apps from `UV-5R-Mini-Apps` (`MAP_RUN` `0x01E56000`, `APP_UNITS=8`, `APP_FLAGS=12`) and install them onto the external flash shelf.
+
 ## What's New in v1.40.0
 
 - **Dual-Stack Open-UV5R-Mini & MM9PDY Support (Tab 02):** Added a firmware source selector (`MM9PDY Patch (.json)`, `Open-UV5R-Mini (.bin/.ufw)`, `Any Custom (.ufw/.bin)`), an integrated **Safe Open-UV5R-Mini Builder** (`make nrfb` / `make all` with automatic Mini-5 `nrfb05` V0.05 loader packing and `--port emu` verification), and an NRFB AM receive patch (`patches/openuv5r-nrfb-am-fix.patch`).

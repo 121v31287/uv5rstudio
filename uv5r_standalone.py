@@ -230,6 +230,156 @@ def frame(cmd, data=b''):
     return body + struct.pack('<H', crc16(body))
 
 
+OPENUV5R_THEME_DEFAULTS = {
+    "COLOR_BG":     "#000000",
+    "COLOR_BAR":    "#161A24",
+    "COLOR_TEXT":   "#FFFFFF",
+    "COLOR_DIM":    "#6E737D",
+    "COLOR_FAINT":  "#2D3038",
+    "COLOR_ACCENT": "#2882FF",
+    "COLOR_INFO":   "#78C8FF",
+    "COLOR_RX":     "#00DC50",
+    "COLOR_TX":     "#FF2828",
+    "COLOR_WARN":   "#FFC800",
+}
+
+OPENUV5R_THEME_PRESETS = {
+    "Open-UV5R Default": dict(OPENUV5R_THEME_DEFAULTS),
+    "Stock Cyan": {**OPENUV5R_THEME_DEFAULTS, "COLOR_BAR": "#0A1E28", "COLOR_ACCENT": "#00E5FF", "COLOR_INFO": "#7CF7FF"},
+    "Royal Purple": {**OPENUV5R_THEME_DEFAULTS, "COLOR_BAR": "#1C122B", "COLOR_ACCENT": "#9B5CFF", "COLOR_INFO": "#D2AEFF"},
+    "Phosphor NVG": {**OPENUV5R_THEME_DEFAULTS, "COLOR_BAR": "#071A0E", "COLOR_TEXT": "#B8FFC9", "COLOR_DIM": "#3B7A4B", "COLOR_FAINT": "#14381E", "COLOR_ACCENT": "#00E676", "COLOR_INFO": "#69F0AE"},
+    "Crimson Tactical": {**OPENUV5R_THEME_DEFAULTS, "COLOR_BAR": "#240D10", "COLOR_ACCENT": "#FF3B47", "COLOR_INFO": "#FF8A91"},
+    "High-Vis Amber": {**OPENUV5R_THEME_DEFAULTS, "COLOR_BAR": "#241907", "COLOR_ACCENT": "#FFB300", "COLOR_INFO": "#FFE082"},
+}
+
+
+def apply_openuv5r_theme(colors: dict, repo_dir: str = "~/uv5r-mini-v005/Open-UV5R-Mini") -> str:
+    """Write RGB565 theme macros to Open-UV5R-Mini/src/ui/theme.h (saving .orig once)."""
+    import os, shutil
+    repo = os.path.expanduser(repo_dir)
+    th = os.path.join(repo, "src", "ui", "theme.h")
+    orig = th + ".orig"
+    if os.path.isfile(th) and not os.path.isfile(orig):
+        shutil.copy2(th, orig)
+    merged = {**OPENUV5R_THEME_DEFAULTS, **(colors or {})}
+    lines = [
+        "/* Open-UV5R-Mini: the screen's colours, in one place so every screen looks the same (RGB565). */",
+        "#ifndef UI_THEME_H",
+        "#define UI_THEME_H",
+        "",
+        '#include "driver/st7735s.h"',
+        "",
+    ]
+    for key in OPENUV5R_THEME_DEFAULTS:
+        hx = merged[key].lstrip("#")
+        r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+        lines.append(f"#define {key:<14s} RGB565({r}, {g}, {b})")
+    lines += ["", "#endif", ""]
+    with open(th, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines))
+    return th
+
+
+def open_openuv5r_theme_dialog(parent):
+    """GUI palette editor & Mini-5 nrfb05 rebuilder for Open-UV5R-Mini src/ui/theme.h."""
+    import json, os, shutil, subprocess, sys, threading
+    import tkinter as tk
+    from tkinter import colorchooser, messagebox, ttk
+
+    win = tk.Toplevel(parent)
+    win.title("Open-UV5R-Mini Theme Editor (src/ui/theme.h)")
+    win.geometry("460x520")
+
+    top = tk.Frame(win)
+    top.pack(fill="x", padx=12, pady=(10, 4))
+    tk.Label(top, text="Preset:").pack(side="left")
+    preset_var = tk.StringVar(value="Open-UV5R Default")
+    cb = ttk.Combobox(top, textvariable=preset_var, values=list(OPENUV5R_THEME_PRESETS), state="readonly", width=24)
+    cb.pack(side="left", padx=6)
+
+    vars_map = {}
+    swatches = {}
+    grid = tk.Frame(win)
+    grid.pack(fill="both", expand=True, padx=12, pady=6)
+
+    def refresh_swatches(*_):
+        for k, v in vars_map.items():
+            try:
+                swatches[k].config(bg=v.get())
+            except Exception:
+                pass
+
+    def load_preset(*_):
+        p = OPENUV5R_THEME_PRESETS.get(preset_var.get(), OPENUV5R_THEME_DEFAULTS)
+        for k, val in p.items():
+            vars_map[k].set(val)
+        refresh_swatches()
+
+    for row, (key, default_hex) in enumerate(OPENUV5R_THEME_DEFAULTS.items()):
+        tk.Label(grid, text=key, width=15, anchor="w").grid(row=row, column=0, pady=3)
+        v = tk.StringVar(value=default_hex)
+        vars_map[key] = v
+        sw = tk.Label(grid, text="    ", bg=default_hex, relief="sunken", width=4)
+        sw.grid(row=row, column=1, padx=6)
+        swatches[key] = sw
+        tk.Entry(grid, textvariable=v, width=10).grid(row=row, column=2, padx=4)
+
+        def pick(k=key):
+            picked = colorchooser.askcolor(color=vars_map[k].get(), parent=win)[1]
+            if picked:
+                vars_map[k].set(picked.upper())
+                refresh_swatches()
+
+        tk.Button(grid, text="Pick", command=pick).grid(row=row, column=3, padx=4)
+
+    cb.bind("<<ComboboxSelected>>", load_preset)
+    status_var = tk.StringVar(value="Updates src/ui/theme.h and rebuilds open-uv5r-mini-nrfb05.ufw.")
+    tk.Label(win, textvariable=status_var, wraplength=430, justify="left").pack(anchor="w", padx=12, pady=4)
+
+    def apply_and_build():
+        colors = {k: v.get().strip() for k, v in vars_map.items()}
+        btn_build.config(state="disabled")
+        def worker():
+            try:
+                apply_openuv5r_theme(colors)
+                repo = os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini")
+                tc = os.path.expanduser("~/pi32v2-llvm/bin")
+                env = os.environ.copy()
+                env["PATH"] = tc + os.pathsep + env.get("PATH", "")
+                win.after(0, status_var.set, "Compiling make nrfb...")
+                subprocess.run(["make", "nrfb", "PYTHON=python3", "ENABLE_DEBUGGING=1", f"TOOLCHAIN={tc}"],
+                               cwd=repo, env=env, check=True)
+                src_bin = os.path.join(repo, "build", "fw", "firmware-nrfb.bin")
+                dst_bin = os.path.join(STUDIO_DIR, "open-uv5r-mini-nrfb.bin")
+                shutil.copy2(src_bin, dst_bin)
+                sp = os.path.join(STUDIO_DIR, "stock-nrfb-v0.05.ufw")
+                sb = open(sp, "rb").read()
+                ts = VARIANTS["nrfb05"]["to_stock"]
+                tp = next(p for p in (
+                    os.path.join(STUDIO_DIR, ts),
+                    os.path.join(BUNDLE_DIR, "patches", ts),
+                    os.path.join(STUDIO_DIR, "to-stock", ts),
+                    os.path.join(repo, "firmware", ts),
+                ) if os.path.exists(p))
+                out = os.path.join(STUDIO_DIR, "open-uv5r-mini-nrfb05.ufw")
+                open(out, "wb").write(pack_openuv5r_ufw(open(dst_bin, "rb").read(), sb, apply_patch(json.load(open(tp)), sb)))
+                subprocess.run([sys.executable, os.path.join(STUDIO_DIR, "uv5r_standalone.py"),
+                                "--flasher-cli", "--cli", "--radio", "nrfb05", "--port", "emu",
+                                "--stock", sp, "--firmware", out], check=True)
+                win.after(0, status_var.set, "[OK] Theme built, packed & verified on --port emu! Flash via Tab 02.")
+            except Exception as exc:
+                win.after(0, lambda e=exc: messagebox.showerror("Open-UV5R Theme Build Error", str(e)))
+            finally:
+                win.after(0, lambda: btn_build.config(state="normal"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    btns = tk.Frame(win)
+    btns.pack(pady=(4, 12))
+    tk.Button(btns, text="Reset Default", command=lambda: (preset_var.set("Open-UV5R Default"), load_preset())).pack(side="left", padx=6)
+    btn_build = tk.Button(btns, text="Apply & Rebuild Mini-5", command=apply_and_build)
+    btn_build.pack(side="left", padx=6)
+
+
 class FrameParser:
     """Bytes in, (cmd, data) out. Junk before AA 55 is dropped; a frame with a bad CRC is returned as cmd None."""
 
@@ -2778,6 +2928,383 @@ class UV5RStandaloneStudio:
         self.slot_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_slot_change())
         tk.Button(top, text="Load JSON", command=self.load_slot_json, bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=3)
         tk.Button(top, text="Save JSON", command=self.save_slot_json, bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=3)
+        fw_bar = tk.Frame(self.tab_theme, bg="#181818", padx=8, pady=5)
+        fw_bar.pack(fill=tk.X, padx=6, pady=(6, 2))
+        tk.Label(fw_bar, text="Theme Firmware Target:", fg="#00E5FF", bg="#181818", font=("Sans", 9, "bold")).pack(side=tk.LEFT, padx=(0, 6))
+        self.theme_fw_var = tk.StringVar(value="MM9PDY / Stock Patch")
+        fw_cb = ttk.Combobox(
+            fw_bar,
+            textvariable=self.theme_fw_var,
+            values=["MM9PDY / Stock Patch", "Open-UV5R-Mini (src/ui/theme.h)"],
+            state="readonly",
+            width=30,
+        )
+        fw_cb.pack(side=tk.LEFT, padx=4)
+
+        openuv_panel = tk.LabelFrame(
+            self.tab_theme,
+            text=" Open-UV5R-Mini RGB565 Theme (src/ui/theme.h) ",
+            fg="#00E5FF",
+            bg="#181818",
+            padx=10,
+            pady=8,
+            font=("Sans", 9, "bold"),
+        )
+        p_row = tk.Frame(openuv_panel, bg="#181818")
+        p_row.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(p_row, text="Preset:", fg="white", bg="#181818").pack(side=tk.LEFT)
+        ouv_cfg_path = os.path.expanduser("~/.uv5rstudio_ui.json")
+
+        def _ouv_read_custom():
+            import json
+            try:
+                raw = json.load(open(ouv_cfg_path, encoding="utf-8"))
+                custom = raw.get("openuv5r_themes", {})
+                return custom if isinstance(custom, dict) else {}
+            except Exception:
+                return {}
+
+        def _ouv_write_custom(custom):
+            import json
+            try:
+                raw = json.load(open(ouv_cfg_path, encoding="utf-8"))
+                if not isinstance(raw, dict):
+                    raw = {}
+            except Exception:
+                raw = {}
+            raw["openuv5r_themes"] = custom
+            with open(ouv_cfg_path, "w", encoding="utf-8") as fh:
+                json.dump(raw, fh, indent=2)
+
+        def _ouv_all_presets():
+            merged = dict(OPENUV5R_THEME_PRESETS)
+            merged.update(_ouv_read_custom())
+            return merged
+
+        ouv_preset = tk.StringVar(value="Open-UV5R Default")
+        ouv_cb = ttk.Combobox(p_row, textvariable=ouv_preset, values=list(_ouv_all_presets()), state="readonly", width=21)
+        ouv_cb.pack(side=tk.LEFT, padx=6)
+
+        def _ouv_save_custom():
+            from tkinter import simpledialog, messagebox
+            name = simpledialog.askstring("Save Open-UV5R Theme", "Preset name:", parent=self.root)
+            if not name or not name.strip():
+                return
+            name = name.strip()
+            if name in OPENUV5R_THEME_PRESETS:
+                messagebox.showwarning("Reserved Name", "Choose a name different from the built-in presets.", parent=self.root)
+                return
+            custom = _ouv_read_custom()
+            custom[name] = {k: _ouv_col(k) for k in OPENUV5R_THEME_DEFAULTS}
+            _ouv_write_custom(custom)
+            ouv_cb["values"] = list(_ouv_all_presets())
+            ouv_preset.set(name)
+            ouv_status.set(f"[OK] Saved custom palette '{name}' to ~/.uv5rstudio_ui.json")
+
+        def _ouv_delete_custom():
+            name = ouv_preset.get()
+            custom = _ouv_read_custom()
+            if name not in custom:
+                ouv_status.set("Built-in presets cannot be deleted; pick a saved palette.")
+                return
+            del custom[name]
+            _ouv_write_custom(custom)
+            ouv_cb["values"] = list(_ouv_all_presets())
+            ouv_preset.set("Open-UV5R Default")
+            _ouv_load()
+            ouv_status.set(f"[OK] Deleted saved palette '{name}'")
+
+        def _ouv_export_json():
+            import json
+            from tkinter import filedialog
+            fp = filedialog.asksaveasfilename(
+                parent=self.root,
+                title="Export Open-UV5R-Mini Theme JSON",
+                defaultextension=".json",
+                filetypes=[("Theme JSON", "*.json")],
+            )
+            if not fp:
+                return
+            payload = {"format": "openuv5r-theme/1", "colors": {k: _ouv_col(k) for k in OPENUV5R_THEME_DEFAULTS}}
+            with open(fp, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, indent=2)
+            ouv_status.set(f"[OK] Exported theme JSON to {os.path.basename(fp)}")
+
+        def _ouv_import_json():
+            import json
+            from tkinter import filedialog, messagebox
+            fp = filedialog.askopenfilename(
+                parent=self.root,
+                title="Import Open-UV5R-Mini Theme JSON",
+                filetypes=[("Theme JSON", "*.json")],
+            )
+            if not fp:
+                return
+            try:
+                raw = json.load(open(fp, encoding="utf-8"))
+                cols = raw.get("colors", raw)
+                for k in OPENUV5R_THEME_DEFAULTS:
+                    if isinstance(cols.get(k), str):
+                        ouv_vars[k].set(cols[k].strip().upper())
+                _ouv_refresh()
+                ouv_status.set(f"[OK] Imported theme from {os.path.basename(fp)}")
+            except Exception as exc:
+                messagebox.showerror("Theme Import Error", str(exc), parent=self.root)
+
+        tk.Button(p_row, text="Save", command=_ouv_save_custom, bg="#283593", fg="white").pack(side=tk.LEFT, padx=2)
+        tk.Button(p_row, text="Delete", command=_ouv_delete_custom, bg="#4A1C1C", fg="white").pack(side=tk.LEFT, padx=2)
+        tk.Button(p_row, text="Import .JSON", command=_ouv_import_json, bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=(8, 2))
+        tk.Button(p_row, text="Export .JSON", command=_ouv_export_json, bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=2)
+
+        ouv_body = tk.Frame(openuv_panel, bg="#181818")
+        ouv_body.pack(fill=tk.X, pady=4)
+        ouv_grid = tk.Frame(ouv_body, bg="#181818")
+        ouv_grid.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        prev_box = tk.LabelFrame(ouv_body, text=" 128x128 LCD Preview (2x) ", fg="#00E5FF", bg="#181818", padx=8, pady=6)
+        prev_box.pack(side=tk.RIGHT, padx=(10, 2), anchor="n")
+        ouv_view = tk.StringVar(value="Home (RX)")
+        view_cb = ttk.Combobox(
+            prev_box,
+            textvariable=ouv_view,
+            values=["Home (RX)", "TX + Mic Bar", "Menu List"],
+            state="readonly",
+            width=16,
+        )
+        view_cb.pack(fill=tk.X, pady=(0, 5))
+        ouv_preview = tk.Canvas(prev_box, width=256, height=256, bg="#000000", highlightthickness=1, highlightbackground="#37474F")
+        ouv_preview.pack()
+        ouv_vars, ouv_sw = {}, {}
+
+        def _ouv_col(key):
+            val = ouv_vars[key].get().strip()
+            if len(val) == 7 and val.startswith("#"):
+                try:
+                    int(val[1:], 16)
+                    return val
+                except ValueError:
+                    pass
+            return OPENUV5R_THEME_DEFAULTS[key]
+
+        def _pill(c, x, y, label, fill, fg, s=2):
+            w = len(label) * 6 + 3
+            c.create_rectangle(x * s, y * s, (x + w) * s, (y + 9) * s, fill=fill, outline="")
+            c.create_text((x + w / 2) * s, (y + 4.5) * s, text=label, fill=fg, font=("Monospace", 7, "bold"))
+            return x + w + 3
+
+        def _ouv_draw_preview(*_):
+            bg = _ouv_col("COLOR_BG")
+            bar = _ouv_col("COLOR_BAR")
+            txt = _ouv_col("COLOR_TEXT")
+            dim = _ouv_col("COLOR_DIM")
+            fnt = _ouv_col("COLOR_FAINT")
+            acc = _ouv_col("COLOR_ACCENT")
+            inf = _ouv_col("COLOR_INFO")
+            rx = _ouv_col("COLOR_RX")
+            tx = _ouv_col("COLOR_TX")
+            wrn = _ouv_col("COLOR_WARN")
+            s = 2
+            mode = ouv_view.get()
+            c = ouv_preview
+            c.delete("all")
+            c.configure(bg=bg)
+
+            # Top status bar (y = 0..11, BAR_H = 11)
+            c.create_rectangle(0, 0, 128 * s, 11 * s, fill=bar, outline="")
+            _pill(c, 12, 1, "DW", inf, bg, s)
+            c.create_text(61 * s, 5.5 * s, text="S", fill=rx if mode == "Home (RX)" else wrn, font=("Monospace", 7, "bold"))
+            c.create_text(72 * s, 5.5 * s, text="L", fill=wrn, font=("Monospace", 7, "bold"))
+            if mode == "TX + Mic Bar":
+                c.create_text(83 * s, 5.5 * s, text="!", fill=tx, font=("Monospace", 7, "bold"))
+            c.create_text(95 * s, 5.5 * s, text="K", fill=wrn, font=("Monospace", 7, "bold"))
+            c.create_rectangle(108 * s, 2 * s, 124 * s, 9 * s, outline=txt, width=1)
+            c.create_rectangle(110 * s, 4 * s, 121 * s, 7 * s, fill=rx, outline="")
+
+            if mode == "Menu List":
+                c.create_rectangle(0, 12 * s, 128 * s, 25 * s, fill=bar, outline="")
+                c.create_text(4 * s, 18.5 * s, text="MENU // RADIO", fill=inf, anchor="w", font=("Monospace", 8, "bold"))
+                rows = [
+                    ("1 SQL LEVEL", "1", True),
+                    ("2 TX POWER", "HIGH", False),
+                    ("3 MODULATION", "AM", False),
+                    ("4 BANDWIDTH", "WIDE", False),
+                    ("5 DUAL WATCH", "ON", False),
+                ]
+                for i, (k_txt, v_txt, sel) in enumerate(rows):
+                    y0 = 28 + i * 17
+                    if sel:
+                        c.create_rectangle(2 * s, y0 * s, 126 * s, (y0 + 15) * s, fill=acc, outline="")
+                    c.create_text(6 * s, (y0 + 7.5) * s, text=k_txt, fill=bg if sel else txt, anchor="w", font=("Monospace", 8, "bold"))
+                    c.create_text(122 * s, (y0 + 7.5) * s, text=v_txt, fill=bg if sel else dim, anchor="e", font=("Monospace", 8))
+                c.create_rectangle(0, 117 * s, 128 * s, 128 * s, fill=bar, outline="")
+                c.create_text(64 * s, 122.5 * s, text="MENU OK     EXIT BACK", fill=dim, font=("Monospace", 7))
+                return
+
+            # Dual VFO panels matching real Open-UV5R-Mini photo (A inactive top, B active bottom)
+            panels = [
+                (0, 13, False, "019 462.650", "GMRS/FRS", "19",   [("FM", False), ("W", False), ("H", False)], "SQ1"),
+                (1, 65, True,  "120 146.520", "2M CALL",  "SIMPLEX", [("FM", False), ("W", False), ("H", True), ("-", False), ("CT 123.0", False)], "2"),
+            ]
+            for n, y, active, hdr, line1, line2, tags, sq_lbl in panels:
+                badge_col = acc if active else dim
+                c.create_rectangle(2 * s, (y + 1) * s, 11 * s, (y + 10) * s, fill=badge_col, outline="")
+                c.create_text(6.5 * s, (y + 5.5) * s, text="B" if n else "A", fill=bg, font=("Monospace", 7, "bold"))
+                c.create_text(14 * s, (y + 5.5) * s, text=hdr, fill=txt if active else dim, anchor="w", font=("Monospace", 7, "bold"))
+
+                if active:
+                    st_col = tx if mode == "TX + Mic Bar" else rx
+                    lit = 6 if mode == "TX + Mic Bar" else 0
+                    for i in range(7):
+                        bh = 3 + i
+                        bx = 105 + 3 * i
+                        c.create_rectangle(bx * s, (y + 10 - bh) * s, (bx + 2) * s, (y + 10) * s,
+                                           fill=st_col if i < lit else fnt, outline="")
+                    name_col = tx if mode == "TX + Mic Bar" else txt
+                else:
+                    name_col = dim
+
+                c.create_text(10 * s, (y + 19) * s, text=line1, fill=name_col, anchor="w", font=("Monospace", 11, "bold"))
+                c.create_text(10 * s, (y + 29) * s, text=line2, fill=name_col, anchor="w", font=("Monospace", 11, "bold"))
+
+                tx_x = 2
+                for t_lbl, is_warn_pwr in tags:
+                    t_fill = (wrn if active else dim) if is_warn_pwr else (inf if active else dim)
+                    tx_x = _pill(c, tx_x, y + 36, t_lbl, t_fill, bg, s)
+                    if len(tags) > 3:
+                        tx_x -= 2
+                sq_x = 117 if len(sq_lbl) == 1 else 107
+                _pill(c, sq_x, y + 36, sq_lbl, txt if active else dim, bg, s)
+                c.create_rectangle(0, (y + 50) * s, 128 * s, (y + 51) * s, fill=acc if active else bar, outline="")
+
+            # Bottom status strip (BOTTOM_Y = 117)
+            if mode == "TX + Mic Bar":
+                segs = 18
+                x0 = (128 - segs * 3) / 2
+                lit = 13
+                for i in range(segs):
+                    sc = fnt if i >= lit else (tx if i * 6 >= segs * 5 else (wrn if i * 3 >= segs * 2 else rx))
+                    c.create_rectangle((x0 + 3 * i) * s, 119 * s, (x0 + 3 * i + 2) * s, 126 * s, fill=sc, outline="")
+            else:
+                c.create_text(64 * s, 122.5 * s, text="VFO A  US  HAM+GMRS", fill=dim, font=("Monospace", 7))
+
+        def _ouv_refresh(*_):
+            for k, v in ouv_vars.items():
+                try:
+                    ouv_sw[k].config(bg=v.get())
+                except Exception:
+                    pass
+            _ouv_draw_preview()
+
+        def _ouv_load(*_):
+            p = _ouv_all_presets().get(ouv_preset.get(), OPENUV5R_THEME_DEFAULTS)
+            for k, val in p.items():
+                ouv_vars[k].set(val)
+            _ouv_refresh()
+
+        for idx, (k, dhex) in enumerate(OPENUV5R_THEME_DEFAULTS.items()):
+            r, c = divmod(idx, 2)
+            cell = tk.Frame(ouv_grid, bg="#181818")
+            cell.grid(row=r, column=c, sticky="w", padx=12, pady=3)
+            tk.Label(cell, text=k, width=14, anchor="w", fg="white", bg="#181818").pack(side=tk.LEFT)
+            v = tk.StringVar(value=dhex)
+            ouv_vars[k] = v
+            sw = tk.Label(cell, text="   ", bg=dhex, relief="sunken", width=3)
+            sw.pack(side=tk.LEFT, padx=4)
+            ouv_sw[k] = sw
+            v.trace_add("write", _ouv_refresh)
+            tk.Entry(cell, textvariable=v, width=9).pack(side=tk.LEFT, padx=3)
+            def _pick(key=k):
+                from tkinter import colorchooser
+                picked = colorchooser.askcolor(color=ouv_vars[key].get(), parent=self.root)[1]
+                if picked:
+                    ouv_vars[key].set(picked.upper())
+                    _ouv_refresh()
+            tk.Button(cell, text="Pick", command=_pick, bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=3)
+
+        ouv_cb.bind("<<ComboboxSelected>>", _ouv_load)
+        view_cb.bind("<<ComboboxSelected>>", _ouv_draw_preview)
+        _ouv_refresh()
+        ouv_status = tk.StringVar(value="Writes src/ui/theme.h, builds make nrfb, repacks nrfb05 .ufw & checks --port emu.")
+        tk.Label(openuv_panel, textvariable=ouv_status, fg="#B0BEC5", bg="#181818", anchor="w").pack(fill=tk.X, pady=(6, 4))
+        ouv_btns = tk.Frame(openuv_panel, bg="#181818")
+        ouv_btns.pack(fill=tk.X)
+        tk.Button(ouv_btns, text="Reset Default", command=lambda: (ouv_preset.set("Open-UV5R Default"), _ouv_load()), bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=4)
+
+        def _ouv_build():
+            import json, os, shutil, subprocess, sys, threading
+            from tkinter import messagebox
+            colors = {k: v.get().strip() for k, v in ouv_vars.items()}
+            ouv_build_btn.config(state="disabled")
+            def _worker():
+                try:
+                    apply_openuv5r_theme(colors)
+                    repo = os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini")
+                    tc = os.path.expanduser("~/pi32v2-llvm/bin")
+                    env = os.environ.copy()
+                    env["PATH"] = tc + os.pathsep + env.get("PATH", "")
+                    self.root.after(0, ouv_status.set, "Compiling make nrfb...")
+                    subprocess.run(["make", "nrfb", "PYTHON=python3", "ENABLE_DEBUGGING=1", f"TOOLCHAIN={tc}"],
+                                   cwd=repo, env=env, check=True)
+                    src_bin = os.path.join(repo, "build", "fw", "firmware-nrfb.bin")
+                    dst_bin = os.path.join(STUDIO_DIR, "open-uv5r-mini-nrfb.bin")
+                    shutil.copy2(src_bin, dst_bin)
+                    sp = os.path.join(STUDIO_DIR, "stock-nrfb-v0.05.ufw")
+                    sb = open(sp, "rb").read()
+                    ts = VARIANTS["nrfb05"]["to_stock"]
+                    tp = next(p for p in (
+                        os.path.join(STUDIO_DIR, ts),
+                        os.path.join(BUNDLE_DIR, "patches", ts),
+                        os.path.join(STUDIO_DIR, "to-stock", ts),
+                        os.path.join(repo, "firmware", ts),
+                    ) if os.path.exists(p))
+                    out = os.path.join(STUDIO_DIR, "open-uv5r-mini-nrfb05.ufw")
+                    open(out, "wb").write(pack_openuv5r_ufw(open(dst_bin, "rb").read(), sb, apply_patch(json.load(open(tp)), sb)))
+                    subprocess.run([sys.executable, os.path.join(STUDIO_DIR, "uv5r_standalone.py"),
+                                    "--flasher-cli", "--cli", "--radio", "nrfb05", "--port", "emu",
+                                    "--stock", sp, "--firmware", out], check=True)
+                    def _ouv_send_to_tab2(stock_path=sp, fw_path=out):
+                        for attr, val in vars(self).items():
+                            if not hasattr(val, "set") or not hasattr(val, "get"):
+                                continue
+                            low = attr.lower()
+                            try:
+                                if "stock" in low and ("var" in low or "path" in low or "ufw" in low):
+                                    val.set(stock_path)
+                                elif ("fw" in low or "firm" in low or "patch" in low or "out" in low) and ("var" in low or "path" in low or "ufw" in low) and "theme" not in low:
+                                    val.set(fw_path)
+                                elif "source" in low and "fw" in low:
+                                    val.set("Open-UV5R-Mini (.bin/.ufw)")
+                            except Exception:
+                                pass
+                        try:
+                            self.nb.select(self.tab_flash)
+                        except Exception:
+                            pass
+                        ouv_status.set("[OK] Built, packed, verified on --port emu & loaded into Tab 02.")
+
+                    self.root.after(0, _ouv_send_to_tab2)
+                except Exception as exc:
+                    self.root.after(0, lambda e=exc: messagebox.showerror("Open-UV5R Theme Build Error", str(e)))
+                finally:
+                    self.root.after(0, lambda: ouv_build_btn.config(state="normal"))
+            threading.Thread(target=_worker, daemon=True).start()
+
+        ouv_build_btn = tk.Button(ouv_btns, text="Apply & Rebuild Mini-5 (nrfb05)", command=_ouv_build, bg="#00838F", fg="white", font=("Sans", 9, "bold"))
+        ouv_build_btn.pack(side=tk.LEFT, padx=6)
+
+        def _toggle_theme_fw(*_):
+            if self.theme_fw_var.get().startswith("Open-UV5R"):
+                for w in self.tab_theme.winfo_children():
+                    if w is not fw_bar:
+                        w.pack_forget()
+                openuv_panel.pack(fill=tk.BOTH, expand=True, padx=8, pady=6)
+            else:
+                openuv_panel.pack_forget()
+                for w in self.tab_theme.winfo_children():
+                    if w not in (fw_bar, openuv_panel):
+                        w.pack(fill=tk.X, padx=6, pady=3)
+
+        fw_cb.bind("<<ComboboxSelected>>", _toggle_theme_fw)
+
         tk.Button(top, text="Load .UFW", command=self.load_ufw, bg="#2C2C2C", fg="white").pack(side=tk.LEFT, padx=3)
         self.preset_var = tk.StringVar(value="Royal Purple")
         ttk.Combobox(top, textvariable=self.preset_var, values=list(PRESET_THEMES.keys()), state="readonly", width=15).pack(side=tk.LEFT, padx=(8, 2))
@@ -3304,7 +3831,7 @@ class UV5RStandaloneStudio:
         dlg = tk.Toplevel(self.root); dlg.withdraw(); dlg.title("Open-UV5R-Mini App Manager (!up)"); dlg.configure(bg=pal["bg"]); dlg.transient(self.root)
         body = tk.Frame(dlg, bg=pal["panel"], padx=14, pady=10); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
         info_lbl = tk.Label(body, text="Click 'Query Radio (!up info)' with Open-UV5R-Mini ON.", fg=pal["fg"], bg=pal["panel"]); info_lbl.pack(anchor="w", pady=(0, 6))
-        tk.Button(self, text="Install Mini App", command=lambda: open_mini_app_installer_dialog(self)).pack(side="left", padx=4)
+        tk.Button(body, text="Install Mini App", command=lambda: open_mini_app_installer_dialog(dlg)).pack(anchor="w", pady=(0, 6))
         atree = ttk.Treeview(body, columns=("at", "id", "size", "name"), show="headings", height=8)
         for cid, lbl, w in [("at", "Addr", 85), ("id", "ID", 45), ("size", "Size", 85), ("name", "App Name", 210)]:
             atree.heading(cid, text=lbl); atree.column(cid, width=w, anchor="center" if cid != "name" else "w")
