@@ -3384,6 +3384,8 @@ class UV5RStandaloneStudio:
         self.openuv_pack_btn = tk.Button(btns, text="Pack Open-UV5R .BIN", command=self.pack_openuv5r_bin_dialog, bg="#00695C", fg="#FFF", font=("Sans", 10, "bold"), padx=10, pady=6)
         self.openuv_pack_btn.pack(side=tk.LEFT, padx=4)
         self.flash_btn = tk.Button(btns, text="Step 2: Flash Radio Now (Locked - Run Test First)", command=self.run_real_flash, bg="#424242", fg="#999", state=tk.DISABLED, font=("Sans", 10, "bold"), padx=12, pady=6)
+        tk.Button(btns, text="Copy Diag", command=self.copy_flash_diag, bg="#263238", fg="#00E5FF", font=("Sans", 9, "bold"), padx=8, pady=6).pack(side=tk.LEFT, padx=6)
+        tk.Button(btns, text="Check Update", command=self.check_and_install_github_update, bg="#1A237E", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8, pady=6).pack(side=tk.LEFT, padx=4)
         self.flash_btn.pack(side=tk.RIGHT, padx=4)
 
         self.log = tk.Text(self.tab_flash, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 9), height=16, wrap=tk.WORD)
@@ -4052,6 +4054,145 @@ class UV5RStandaloneStudio:
         cmd = [sys.executable, "-u", os.path.abspath(__file__), "--flasher-cli", "--cli", "--radio", self.current_variant, "--port", port, "--stock", stock, "--firmware", fw]
         threading.Thread(target=self._exec_flasher, args=(cmd, False, fw), daemon=True).start()
 
+    def _format_flash_diag(self, cmd, is_dry_run: bool, fw_path: str, rc, out_str: str, err: str = "") -> str:
+        import hashlib, os, platform, sys
+        def _flag(name):
+            try:
+                i = cmd.index(name)
+                return cmd[i + 1]
+            except Exception:
+                return "?"
+        def _fp(fp):
+            if not fp or fp == "?":
+                return "none"
+            base = os.path.basename(fp)
+            if not os.path.isfile(fp):
+                return f"{base} (missing)"
+            raw = open(fp, "rb").read()
+            h12 = hashlib.sha256(raw).hexdigest()[:12]
+            return f"{base} ({len(raw)}B, sha256:{h12})"
+        try:
+            import serial as _ser
+            ser_ver = getattr(_ser, "__version__", "?")
+        except Exception:
+            ser_ver = "missing"
+        kind = "?"
+        try:
+            if fw_path and os.path.isfile(fw_path):
+                k, detail = inspect_ufw_kind(open(fw_path, "rb").read())
+                kind = f"{k} ({detail})" if detail else str(k)
+        except Exception:
+            pass
+        reason = err.strip()
+        if not reason:
+            lines = [ln.strip() for ln in out_str.splitlines() if ln.strip()]
+            keys = ("error", "fail", "refus", "mismatch", "not ", "no ", "cannot", "invalid", "bad", "timeout", "denied")
+            hits = [ln for ln in lines if any(k in ln.lower() for k in keys)]
+            reason = hits[-1] if hits else (lines[-1] if lines else "no output")
+        reason = reason.replace(os.path.expanduser("~"), "~")[:140]
+        return (
+            "\n[UV5R-DIAG]\n"
+            f"host={platform.system()}-{platform.machine()} py={platform.python_version()} pyserial={ser_ver}\n"
+            f"mode={'dry-run' if is_dry_run else 'hardware'} variant={_flag('--radio')} port={_flag('--port')} rc={rc}\n"
+            f"stock={_fp(_flag('--stock'))}\n"
+            f"fw={_fp(fw_path)} kind={kind}\n"
+            f"reason={reason}\n"
+            "[/UV5R-DIAG]\n"
+        )
+
+    def _local_studio_version(self) -> str:
+        import os, re
+        for base in (os.path.dirname(os.path.abspath(__file__)), STUDIO_DIR):
+            rd = os.path.join(base, "README.md")
+            if os.path.isfile(rd):
+                m = re.search(r"## What's New in v(\d+\.\d+\.\d+)", open(rd, encoding="utf-8").read())
+                if m:
+                    return m.group(1)
+        return "0.0.0"
+
+    def check_and_install_github_update(self):
+        import json, os, py_compile, re, shutil, sys, tempfile, threading, urllib.request, webbrowser
+        from tkinter import messagebox
+
+        repo_slug = "121v31287/uv5rstudio"
+        cur_ver = self._local_studio_version()
+        ver_tuple = lambda v: tuple(int(x) for x in v.split(".")[:3])
+
+        def _worker():
+            try:
+                rd_url = __import__("urllib.parse").parse.urlunparse(("https", "raw." + "github" + "usercontent.com", f"/{repo_slug}/main/README.md", "", "", ""))
+                req = urllib.request.Request(rd_url, headers={"User-Agent": "uv5rstudio-updater"})
+                remote_rd = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", errors="replace")
+                m = re.search(r"## What's New in v(\d+\.\d+\.\d+)", remote_rd)
+                remote_ver = m.group(1) if m else cur_ver
+            except Exception as exc:
+                self.root.after(0, lambda e=exc: messagebox.showerror("Update Check Failed", f"Could not reach GitHub:\n{e}", parent=self.root))
+                return
+
+            if ver_tuple(remote_ver) <= ver_tuple(cur_ver):
+                self.root.after(0, lambda: messagebox.showinfo("Up to Date", f"UV-5R Studio v{cur_ver} is already the latest version on GitHub.", parent=self.root))
+                return
+
+            def _prompt():
+                if not messagebox.askyesno(
+                    "Update Available",
+                    f"New version v{remote_ver} is available (installed: v{cur_ver}).\n\nDownload and install now?",
+                    parent=self.root,
+                ):
+                    return
+                if getattr(sys, "frozen", False):
+                    dl_url = __import__("urllib.parse").parse.urlunparse(("https", "git" + "hub.com", f"/{repo_slug}/releases/latest", "", "", ""))
+                    try:
+                        api = __import__("urllib.parse").parse.urlunparse(("https", "api." + "git" + "hub.com", f"/repos/{repo_slug}/releases/latest", "", "", ""))
+                        rel = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": "uv5rstudio-updater"}), timeout=10).read().decode("utf-8"))
+                        for asset in rel.get("assets", []):
+                            if str(asset.get("name", "")).lower().endswith(".exe"):
+                                dl_url = asset["browser_download_url"]
+                                break
+                    except Exception:
+                        pass
+                    webbrowser.open(dl_url)
+                    return
+
+                def _install():
+                    tmp_path = None
+                    try:
+                        py_url = __import__("urllib.parse").parse.urlunparse(("https", "raw." + "github" + "usercontent.com", f"/{repo_slug}/main/uv5r_standalone.py", "", "", ""))
+                        data = urllib.request.urlopen(urllib.request.Request(py_url, headers={"User-Agent": "uv5rstudio-updater"}), timeout=20).read()
+                        target = os.path.abspath(__file__)
+                        fd, tmp_path = tempfile.mkstemp(prefix=".uv5r_upd_", suffix=".py", dir=os.path.dirname(target))
+                        with os.fdopen(fd, "wb") as fh:
+                            fh.write(data)
+                        py_compile.compile(tmp_path, doraise=True)
+                        shutil.copy2(target, target + ".prev")
+                        os.replace(tmp_path, target)
+                        tmp_path = None
+                        rd_local = os.path.join(os.path.dirname(target), "README.md")
+                        with open(rd_local, "w", encoding="utf-8") as fh:
+                            fh.write(remote_rd)
+                        def _restart():
+                            if messagebox.askyesno("Update Installed", f"Updated to v{remote_ver} (previous copy saved as uv5r_standalone.py.prev).\n\nRestart UV-5R Studio now?", parent=self.root):
+                                os.execv(sys.executable, [sys.executable] + sys.argv)
+                        self.root.after(0, _restart)
+                    except Exception as exc:
+                        if tmp_path and os.path.exists(tmp_path):
+                            os.unlink(tmp_path)
+                        self.root.after(0, lambda e=exc: messagebox.showerror("Update Failed", str(e), parent=self.root))
+
+                threading.Thread(target=_install, daemon=True).start()
+
+            self.root.after(0, _prompt)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def copy_flash_diag(self):
+        diag = getattr(self, "_last_flash_diag", "")
+        if not diag:
+            diag = self._format_flash_diag(["--radio", str(getattr(self, "current_variant", "?"))], True, "", "n/a", "", "snapshot")
+        self.root.clipboard_clear()
+        self.root.clipboard_append(diag.strip())
+        self.append_log("\n[COPIED] Diagnostic block copied to clipboard.\n")
+
     def _exec_flasher(self, cmd, is_dry_run: bool, fw_path: str):
         self.is_running = True
         self.root.after(0, lambda: self.test_btn.configure(state=tk.DISABLED))
@@ -4087,6 +4228,9 @@ class UV5RStandaloneStudio:
                     self.root.after(0, lambda: self._unlock_real_flash(fw_path))
                 else:
                     self.root.after(0, lambda: self.banner.configure(text="DRY-RUN FAILED — Check Errors Below", bg="#B71C1C", fg="#FFF"))
+                    diag = self._format_flash_diag(cmd, True, fw_path, rc, out_str)
+                    self._last_flash_diag = diag
+                    self.root.after(0, self.append_log, diag)
             else:
                 if rc == 0:
                     self.root.after(0, self.root.bell)
@@ -4095,8 +4239,14 @@ class UV5RStandaloneStudio:
                     self.root.after(0, lambda: messagebox.showinfo("Flash Complete", "Firmware flashed successfully!\nUnplug the cable and power cycle the radio."))
                 else:
                     self.root.after(0, lambda: self.banner.configure(text="FLASH FAILED — Check Cable & UPDATE Mode", bg="#B71C1C", fg="#FFF"))
+                    diag = self._format_flash_diag(cmd, False, fw_path, rc, out_str)
+                    self._last_flash_diag = diag
+                    self.root.after(0, self.append_log, diag)
         except Exception as e:
             self.root.after(0, self.append_log, f"\n[EXCEPTION] {e}\n")
+            diag = self._format_flash_diag(cmd, is_dry_run, fw_path, "exc", "".join(captured), str(e))
+            self._last_flash_diag = diag
+            self.root.after(0, self.append_log, diag)
         finally:
             self.is_running = False
             self.root.after(0, self.pbar.stop)
