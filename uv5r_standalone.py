@@ -2669,6 +2669,7 @@ class UV5RStandaloneStudio:
             relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
             highlightthickness=1, highlightbackground="#0097A7", font=("Monospace", 8, "bold")
         )
+        tk.Button(vbar, text="Check Update", command=self.check_and_install_github_update, bg="#C62828", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8, pady=4).pack(side=tk.RIGHT, padx=4)
         self.credits_btn.pack(side=tk.RIGHT, padx=(8, 0))
         skin_cb = ttk.Combobox(vbar, textvariable=self.ui_skin_var, values=list(APP_SKINS.keys()), state="readonly", width=14)
         skin_cb.pack(side=tk.RIGHT, padx=(4, 0))
@@ -3385,7 +3386,6 @@ class UV5RStandaloneStudio:
         self.openuv_pack_btn.pack(side=tk.LEFT, padx=4)
         self.flash_btn = tk.Button(btns, text="Step 2: Flash Radio Now (Locked - Run Test First)", command=self.run_real_flash, bg="#424242", fg="#999", state=tk.DISABLED, font=("Sans", 10, "bold"), padx=12, pady=6)
         tk.Button(btns, text="Copy Diag", command=self.copy_flash_diag, bg="#263238", fg="#00E5FF", font=("Sans", 9, "bold"), padx=8, pady=6).pack(side=tk.LEFT, padx=6)
-        tk.Button(btns, text="Check Update", command=self.check_and_install_github_update, bg="#1A237E", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8, pady=6).pack(side=tk.LEFT, padx=4)
         self.flash_btn.pack(side=tk.RIGHT, padx=4)
 
         self.log = tk.Text(self.tab_flash, bg="#0D0D0D", fg="#E0E0E0", font=("Monospace", 9), height=16, wrap=tk.WORD)
