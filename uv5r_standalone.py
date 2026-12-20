@@ -4246,6 +4246,57 @@ class UV5RStandaloneStudio:
             self.root.after(0, self.pbar.stop)
             self.root.after(0, lambda: self.test_btn.configure(state=tk.NORMAL))
 
+    def _print_flash_guide(self, *_):
+        var = str(getattr(self, "current_variant", "nrfb05")).lower()
+        src_mode = ""
+        for attr, val in vars(self).items():
+            if hasattr(val, "get") and "source" in attr.lower():
+                try:
+                    src_mode = str(val.get())
+                except Exception:
+                    pass
+        low = src_mode.lower()
+        if "uvk5" in var or "k5" in var or "k6" in var:
+            body = (
+                "\n[GUIDE — Quansheng UV-K5 / K5(8) / K6 (.bin)]\n"
+                "  1. Power radio OFF, then hold [PTT] while switching ON (white LED stays lit).\n"
+                "  2. Select your .bin firmware (Egzumer / F4HWN / IJV / stock) and serial port.\n"
+                "  3. Run Step 1 verification, then Step 2 to flash at 38400 baud.\n"
+            )
+        elif "td" in var or "h3" in var or "h8" in var:
+            body = (
+                "\n[GUIDE — Tidradio TD-H3 / TD-H8 (.bin)]\n"
+                "  1. Connect via USB-C data cable and enter bootloader mode.\n"
+                "  2. Select your .bin firmware (nicFW or stock) and serial port.\n"
+                "  3. Run Step 1 verification, then Step 2 to flash at 38400 baud.\n"
+            )
+        elif "mm9pdy" in low or ".json" in low:
+            body = (
+                f"\n[GUIDE — MM9PDY Stock Patch ({var.upper()})]\n"
+                "  Row 0 (Stock .ufw): Your matching factory stock-*.ufw backup (never mix V0.04 and V0.05).\n"
+                "  Row 1 (Patch .json): Select the bundled MM9PDY .patch.json file here (do NOT put .json in Row 0).\n"
+                "  Row 2 (Output / Flashable .ufw): Auto-built patched .ufw output (do NOT pick a .json file here).\n"
+                "  Next: Run Step 1 (--port emu), unplug USB-C charging, hold [PTT-A] + [=] until UPDATE..., then click Step 2.\n"
+            )
+        elif "open-uv5r" in low:
+            body = (
+                f"\n[GUIDE — Open-UV5R-Mini Firmware ({var.upper()})]\n"
+                "  Row 0 (Stock .ufw): Your matching factory stock-*.ufw backup (V0.05 for Mini-5 NRFB V0.05).\n"
+                "  Row 1 (Patch .json): Leave blank / unused (Open-UV5R-Mini does NOT use an MM9PDY .json mod).\n"
+                "  Row 2 (Flashable .ufw): Select open-uv5r-mini-nrfb05.ufw (NOT a .patch.json file).\n"
+                "  Next: Run Step 1 (--port emu), unplug USB-C charging, hold [PTT-A] + [=] until UPDATE..., then click Step 2 (19200 baud).\n"
+            )
+        else:
+            body = (
+                f"\n[GUIDE — Custom Firmware Image ({var.upper()})]\n"
+                "  Row 0 (Stock .ufw): Exact factory stock-*.ufw matching your radio revision.\n"
+                "  Row 1 (Patch .json): Only used if applying a .patch.json mod; otherwise leave blank.\n"
+                "  Row 2 (Flashable .ufw): Target .ufw or .bin firmware image to flash.\n"
+                "  Next: Run Step 1 (--port emu), unplug USB-C charging, hold [PTT-A] + [=] until UPDATE..., then click Step 2.\n"
+            )
+        if getattr(self, "_last_guide_text", None) != body:
+            self._last_guide_text = body
+            self.append_log(body)
     def _resolve_target_fw_hint(self, source_label: str, variant: str) -> str:
         import glob, os
         low = (source_label or "").lower()
@@ -4426,6 +4477,14 @@ class UV5RStandaloneStudio:
         self.run_real_flash = _guarded_real_flash
         self.flash_btn.configure(command=self.run_real_flash)
         self._apply_ui_complexity_mode()
+        tk.Button(bar, text="Guide", command=lambda: (setattr(self, "_last_guide_text", None), self._print_flash_guide()), bg="#37474F", fg="#FFFFFF", font=("Sans", 8, "bold"), padx=6, pady=2).pack(side=tk.RIGHT, padx=4)
+        for _a, _v in vars(self).items():
+            if hasattr(_v, "trace_add") and any(k in _a.lower() for k in ("source", "variant")):
+                try:
+                    _v.trace_add("write", self._print_flash_guide)
+                except Exception:
+                    pass
+        self.root.after(250, self._print_flash_guide)
 
     def _build_codeplug_tab(self):
         self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)

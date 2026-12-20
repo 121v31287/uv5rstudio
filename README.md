@@ -27,6 +27,11 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.43.2
+
+- **Live Per-Firmware Terminal `[GUIDE]` & `Guide` Button (Tab 02):** Prints a short, mode-specific flashing guide into Tab 02's output terminal on load and whenever the radio variant or firmware source changes (`MM9PDY Stock Patch`, `Open-UV5R-Mini`, `Custom`, `Quansheng UV-K5/K6`, and `Tidradio TD-H3/H8`), with a `Guide` button on the top strip to reprint it anytime.
+- **Explicit Row 0 / Row 1 / Row 2 File Breakdown:** Spells out what belongs in Row 0 (`stock-*.ufw`), Row 1 (`.patch.json` only for MM9PDY mods, blank for `Open-UV5R-Mini`), and Row 2 (flashable `.ufw` / `.bin`) so users do not mix up `.json` and `.ufw` slots.
+
 ## What's New in v1.43.1
 
 - **Upstream Open-UV5R-Mini 1.0.26 Airband AM Fix (`4adf6cf`):** Updated `patches/openuv5r-nrfb-am-fix.patch` to use `BK4819_AF_AM = 7` (`REG_47 = 0x6742` on `NRFB`, fixing muffled CTCSS-tap `type 6` audio from issue #60).
