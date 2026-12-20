@@ -27,6 +27,11 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.43.3
+
+- **Open-UV5R Firmware Version Selector & Safe `Update Source` (Tab 02):** Added a slim sub-bar (`Open-UV5R Firmware Version:` + `Update Source`) listing the pinned `Tested Baseline (917c2de)`, `Latest Upstream (origin/main)`, `Local Custom (Keep Edits)`, and local `v*` release tags while preserving `#define COLOR_*` values in place and checking `THEME_Init` and `BK4819_AF_AM = 7`. Automatically hides in `Simple` mode and when `MM9PDY Patch (.json)` is selected.
+- **Fixed `Open Releases` URL (Tab 02):** Updated the button target from `/Open-UV5R-Mini/Open-UV5R-Mini/releases` to `/MegaTheLEGEND/Open-UV5R-Mini/releases`.
+
 ## What's New in v1.43.2
 
 - **Live Per-Firmware Terminal `[GUIDE]` & `Guide` Button (Tab 02):** Prints a short, mode-specific flashing guide into Tab 02's output terminal on load and whenever the radio variant or firmware source changes (`MM9PDY Stock Patch`, `Open-UV5R-Mini`, `Custom`, `Quansheng UV-K5/K6`, and `Tidradio TD-H3/H8`), with a `Guide` button on the top strip to reprint it anytime.

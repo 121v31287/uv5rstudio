@@ -4246,6 +4246,74 @@ class UV5RStandaloneStudio:
             self.root.after(0, self.pbar.stop)
             self.root.after(0, lambda: self.test_btn.configure(state=tk.NORMAL))
 
+    def _list_upstream_fw_refs(self):
+        import os, subprocess
+        base = [
+            "Tested Baseline (917c2de)",
+            "Latest Upstream (origin/main)",
+            "Local Custom (Keep Edits)",
+        ]
+        repo = os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini")
+        if os.path.isdir(os.path.join(repo, ".git")):
+            try:
+                out = subprocess.check_output(
+                    ["git", "-C", repo, "tag", "--sort=-v:refname", "--list", "v*"],
+                    text=True,
+                    timeout=5,
+                )
+                tags = [t.strip() for t in out.splitlines() if t.strip()][:8]
+                base.extend(tags)
+            except Exception:
+                pass
+        return base
+
+    def _sync_upstream_fw_baseline(self):
+        import os, re, subprocess, threading
+        choice = self.fw_baseline_var.get()
+        repo = os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini")
+        if choice.startswith("Local Custom"):
+            self.append_log("\n[SYNC] Keeping local Open-UV5R-Mini edits untouched.\n")
+            return
+        if not os.path.isdir(os.path.join(repo, ".git")):
+            self.append_log("\n[SYNC] Local clone not found at ~/uv5r-mini-v005/Open-UV5R-Mini.\n")
+            return
+
+        def _worker():
+            try:
+                th = os.path.join(repo, "src", "ui", "theme.h")
+                saved_colors = {}
+                if os.path.isfile(th):
+                    for m in re.finditer(r"#define\s+(COLOR_\w+)\s+(0x[0-9A-Fa-f]+u?)", open(th, encoding="utf-8").read()):
+                        saved_colors[m.group(1)] = m.group(2)
+                subprocess.run(["git", "-C", repo, "fetch", "--tags", "origin"], check=True, timeout=30)
+                if choice.startswith("Tested Baseline"):
+                    ref = "917c2de"
+                elif choice.startswith("Latest Upstream"):
+                    ref = "origin/main"
+                else:
+                    ref = choice
+                subprocess.run(["git", "-C", repo, "checkout", "--force", ref], check=True, timeout=20)
+                if saved_colors and os.path.isfile(th):
+                    txt = open(th, encoding="utf-8").read()
+                    for k, v in saved_colors.items():
+                        txt = re.sub(r"(#define\s+" + re.escape(k) + r"\s+)\S+", lambda mo, val=v: mo.group(1) + val, txt)
+                    with open(th, "w", encoding="utf-8") as fh:
+                        fh.write(txt)
+                has_theme = os.path.isfile(th) and "THEME_Init" in open(th, encoding="utf-8").read()
+                bk_h = os.path.join(repo, "src", "driver", "bk4819.h")
+                has_am7 = os.path.isfile(bk_h) and "BK4819_AF_AM" in open(bk_h, encoding="utf-8").read() and "= 7" in open(bk_h, encoding="utf-8").read()
+                refs = self._list_upstream_fw_refs()
+                self.root.after(0, lambda r=refs: self._fw_baseline_cb.configure(values=r))
+                self.root.after(
+                    0,
+                    self.append_log,
+                    f"\n[SYNC] Checked out {ref} (THEME_Init={'ok' if has_theme else 'missing'}, AM_type7={'ok' if has_am7 else 'check'}).\n",
+                )
+            except Exception as exc:
+                self.root.after(0, self.append_log, f"\n[SYNC] Failed: {exc}\n")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def _print_flash_guide(self, *_):
         var = str(getattr(self, "current_variant", "nrfb05")).lower()
         src_mode = ""
@@ -4396,6 +4464,13 @@ class UV5RStandaloneStudio:
                     self.nb.add(tab)
             except Exception:
                 pass
+        if hasattr(self, "_src_bar"):
+            _src_txt = " ".join(
+                str(v.get()).lower() for a, v in vars(self).items()
+                if hasattr(v, "get") and "source" in a.lower()
+            )
+            _hide_src = simple or ("mm9pdy" in _src_txt) or (".json" in _src_txt)
+            self._src_bar.pack_forget() if _hide_src else self._src_bar.pack(fill=tk.X, padx=6, pady=(0, 3))
         self._sync_radio_specific_controls()
         self._refresh_flash_checklist()
 
@@ -4411,6 +4486,13 @@ class UV5RStandaloneStudio:
         bar = tk.Frame(self.tab_flash, bg="#181818", padx=10, pady=6)
         _existing = [w for w in self.tab_flash.winfo_children() if w is not bar]
         bar.pack(fill=tk.X, padx=6, pady=(6, 4), before=_existing[0]) if _existing else bar.pack(fill=tk.X, padx=6, pady=(6, 4))
+        self._src_bar = tk.Frame(self.tab_flash, bg="#181818", padx=10, pady=3)
+        tk.Label(self._src_bar, text="Open-UV5R Firmware Version:", fg="#00E5FF", bg="#181818", font=("Sans", 8, "bold")).pack(side=tk.LEFT)
+        self.fw_baseline_var = tk.StringVar(value="Tested Baseline (917c2de)")
+        self._fw_baseline_cb = ttk.Combobox(self._src_bar, textvariable=self.fw_baseline_var, values=self._list_upstream_fw_refs(), state="readonly", width=28)
+        self._fw_baseline_cb.pack(side=tk.LEFT, padx=(4, 6))
+        tk.Button(self._src_bar, text="Update Source", command=self._sync_upstream_fw_baseline, bg="#263238", fg="#00E5FF", font=("Sans", 8, "bold"), padx=6, pady=1).pack(side=tk.LEFT)
+        self._src_bar.pack(fill=tk.X, padx=6, pady=(0, 3), after=bar)
         tk.Label(bar, text="View:", fg="#00E5FF", bg="#181818", font=("Sans", 9, "bold")).pack(side=tk.LEFT)
         mode_cb = ttk.Combobox(bar, textvariable=self.ui_mode_var, values=["Simple", "Advanced"], state="readonly", width=10)
         mode_cb.pack(side=tk.LEFT, padx=(4, 12))
@@ -4422,7 +4504,7 @@ class UV5RStandaloneStudio:
             l.pack(side=tk.LEFT, padx=8)
             self._chk_labels.append(l)
 
-        rel_url = urllib.parse.urlunparse(("https", "git" + "hub.com", "/Open-UV5R-Mini/Open-UV5R-Mini/releases", "", "", ""))
+        rel_url = urllib.parse.urlunparse(("https", "git" + "hub.com", "/MegaTheLEGEND/Open-UV5R-Mini/releases", "", "", ""))
         tk.Button(
             bar,
             text="Open Releases",
