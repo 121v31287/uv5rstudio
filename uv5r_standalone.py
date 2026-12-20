@@ -260,15 +260,22 @@ def apply_openuv5r_theme(colors: dict):
     if not os.path.isfile(orig):
         shutil.copy2(th, orig)
     text = open(th, encoding="utf-8").read()
+    has_defaults = "THEME_DEFAULT_BG" in text
     for key, val in colors.items():
         hx = val.strip().lstrip("#")
         if len(hx) != 6:
             continue
         r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
-        rgb565 = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
-        pat = r"(#define\s+" + re.escape(key) + r"\s+)\S+"
-        rep = lambda mo, v=rgb565: mo.group(1) + f"0x{v:04X}u"
-        text = re.sub(pat, rep, text)
+        if has_defaults:
+            role = re.sub(r"^(?:COLOR_|THEME_DEFAULT_)", "", key)
+            macro = f"THEME_DEFAULT_{role}"
+            val_str = f"RGB565({r}, {g}, {b})"
+            pat = r"(#define\s+" + re.escape(macro) + r"\s+)RGB565\([^)]*\)"
+        else:
+            rgb565 = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+            val_str = f"0x{rgb565:04X}u"
+            pat = r"(#define\s+" + re.escape(key) + r"\s+)\S+"
+        text = re.sub(pat, lambda mo, v=val_str: mo.group(1) + v, text)
     with open(th, "w", encoding="utf-8") as fh:
         fh.write(text)
 
@@ -4283,7 +4290,7 @@ class UV5RStandaloneStudio:
                 th = os.path.join(repo, "src", "ui", "theme.h")
                 saved_colors = {}
                 if os.path.isfile(th):
-                    for m in re.finditer(r"#define\s+(COLOR_\w+)\s+(0x[0-9A-Fa-f]+u?)", open(th, encoding="utf-8").read()):
+                    for m in re.finditer(r"#define\s+(THEME_DEFAULT_\w+|COLOR_\w+)\s+(RGB565\([^)]*\)|0x[0-9A-Fa-f]+u?)", open(th, encoding="utf-8").read()):
                         saved_colors[m.group(1)] = m.group(2)
                 subprocess.run(["git", "-C", repo, "fetch", "--tags", "origin"], check=True, timeout=30)
                 if choice.startswith("Tested Baseline"):
