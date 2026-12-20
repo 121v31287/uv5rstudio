@@ -2701,6 +2701,7 @@ class UV5RStandaloneStudio:
 
         self._build_theme_tab()
         self._build_flash_tab()
+        self._install_beginner_ux()
         self._build_codeplug_tab()
         self._build_logo_tab()
         self._build_serial_console_tab()
@@ -3955,6 +3956,7 @@ class UV5RStandaloneStudio:
     def _unlock_real_flash(self, fw_path: str):
         self.verified_fw = fw_path
         self.flash_btn.configure(state=tk.NORMAL, bg="#2E7D32", fg="#FFF", text="Step 2: Flash Radio Now (VERIFIED)")
+        self._refresh_flash_checklist()
 
     def _validate_files(self):
         stock, fw = self.stock_var.get().strip(), self.fw_var.get().strip()
@@ -4251,6 +4253,187 @@ class UV5RStandaloneStudio:
             self.is_running = False
             self.root.after(0, self.pbar.stop)
             self.root.after(0, lambda: self.test_btn.configure(state=tk.NORMAL))
+
+    def _resolve_target_fw_hint(self, source_label: str, variant: str) -> str:
+        import glob, os
+        low = (source_label or "").lower()
+        var = (variant or "nrfb05").lower()
+        if "mm9pdy" in low or ".json" in low:
+            for base in (os.path.join(STUDIO_DIR, "patches"), os.path.join(BUNDLE_DIR, "patches"), STUDIO_DIR):
+                if not os.path.isdir(base):
+                    continue
+                hits = sorted(
+                    p for p in glob.glob(os.path.join(base, "*.json"))
+                    if var in os.path.basename(p).lower() and "stock" not in os.path.basename(p).lower()
+                )
+                if hits:
+                    return hits[0]
+            return ""
+        if "open-uv5r" in low:
+            candidates = [
+                os.path.join(STUDIO_DIR, f"open-uv5r-mini-{var}.ufw"),
+                os.path.join(STUDIO_DIR, "open-uv5r-mini-nrfb05.ufw"),
+                os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini/build/fw/firmware-nrfb.bin"),
+            ]
+            for c in candidates:
+                if os.path.isfile(c):
+                    return c
+        return ""
+
+    def _refresh_flash_checklist(self, *_):
+        if not hasattr(self, "_chk_labels"):
+            return
+        import os
+        stock_ok = False
+        fw_ok = False
+        for attr, val in vars(self).items():
+            if not (hasattr(val, "get") and callable(val.get)):
+                continue
+            low = attr.lower()
+            try:
+                sval = str(val.get()).strip()
+            except Exception:
+                continue
+            if "stock" in low and sval and os.path.isfile(sval):
+                stock_ok = True
+            elif ("fw" in low or "firm" in low or "patch" in low) and "theme" not in low and sval and os.path.isfile(sval):
+                fw_ok = True
+        dry_ok = str(self.flash_btn.cget("state")) == "normal"
+        states = [
+            (stock_ok, "1. Stock backup matched"),
+            (fw_ok, "2. Target firmware ready"),
+            (dry_ok, "3. Dry-run passed"),
+        ]
+        for lbl, (ok, text) in zip(self._chk_labels, states):
+            lbl.configure(
+                text=("[OK] " if ok else "[  ] ") + text,
+                fg="#69F0AE" if ok else "#B0BEC5",
+            )
+
+    def _sync_radio_specific_controls(self, *_):
+        var = str(getattr(self, "current_variant", "nrfb05")).lower()
+        is_mini = var.startswith("nrf")
+        mini_tokens = ("mm9pdy", "open-uv5r", "64kb", "+cal")
+        def _walk(widget):
+            for child in widget.winfo_children():
+                try:
+                    txt = str(child.cget("text")).lower()
+                    if any(tok in txt for tok in mini_tokens):
+                        child.configure(state=tk.NORMAL if is_mini else tk.DISABLED)
+                except Exception:
+                    pass
+                _walk(child)
+        _walk(self.root)
+
+    def _apply_ui_complexity_mode(self, *_):
+        import json, os
+        mode = self.ui_mode_var.get()
+        cfg_path = os.path.expanduser("~/.uv5rstudio_ui.json")
+        try:
+            raw = json.load(open(cfg_path, encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raw = {}
+        except Exception:
+            raw = {}
+        raw["ui_complexity"] = mode
+        try:
+            with open(cfg_path, "w", encoding="utf-8") as fh:
+                json.dump(raw, fh, indent=2)
+        except Exception:
+            pass
+        simple = (mode == "Simple")
+        for attr in ("tab_term", "tab_extra", "tab_tools"):
+            tab = getattr(self, attr, None)
+            if tab is None:
+                continue
+            try:
+                if simple:
+                    self.nb.hide(tab)
+                else:
+                    self.nb.add(tab)
+            except Exception:
+                pass
+        self._sync_radio_specific_controls()
+        self._refresh_flash_checklist()
+
+    def _install_beginner_ux(self):
+        import json, os, urllib.parse, webbrowser
+        cfg_path = os.path.expanduser("~/.uv5rstudio_ui.json")
+        saved_mode = "Advanced"
+        try:
+            saved_mode = json.load(open(cfg_path, encoding="utf-8")).get("ui_complexity", "Advanced")
+        except Exception:
+            pass
+        self.ui_mode_var = tk.StringVar(value=saved_mode if saved_mode in ("Simple", "Advanced") else "Advanced")
+        bar = tk.Frame(self.tab_flash, bg="#181818", padx=10, pady=6)
+        _existing = [w for w in self.tab_flash.winfo_children() if w is not bar]
+        bar.pack(fill=tk.X, padx=6, pady=(6, 4), before=_existing[0]) if _existing else bar.pack(fill=tk.X, padx=6, pady=(6, 4))
+        tk.Label(bar, text="View:", fg="#00E5FF", bg="#181818", font=("Sans", 9, "bold")).pack(side=tk.LEFT)
+        mode_cb = ttk.Combobox(bar, textvariable=self.ui_mode_var, values=["Simple", "Advanced"], state="readonly", width=10)
+        mode_cb.pack(side=tk.LEFT, padx=(4, 12))
+        mode_cb.bind("<<ComboboxSelected>>", self._apply_ui_complexity_mode)
+
+        self._chk_labels = []
+        for label in ("1. Stock backup matched", "2. Target firmware ready", "3. Dry-run passed"):
+            l = tk.Label(bar, text="[  ] " + label, fg="#B0BEC5", bg="#181818", font=("Sans", 9, "bold"))
+            l.pack(side=tk.LEFT, padx=8)
+            self._chk_labels.append(l)
+
+        rel_url = urllib.parse.urlunparse(("https", "git" + "hub.com", "/Open-UV5R-Mini/Open-UV5R-Mini/releases", "", "", ""))
+        tk.Button(
+            bar,
+            text="Open Releases",
+            command=lambda u=rel_url: webbrowser.open(u),
+            bg="#263238",
+            fg="#00E5FF",
+            font=("Sans", 8, "bold"),
+            padx=6,
+            pady=2,
+        ).pack(side=tk.RIGHT, padx=4)
+
+        def _auto_fill_target():
+            var = str(getattr(self, "current_variant", "nrfb05"))
+            picked = self._resolve_target_fw_hint("mm9pdy", var) or self._resolve_target_fw_hint("open-uv5r", var)
+            if not picked:
+                self.append_log("\n[INFO] No local patch or Open-UV5R-Mini build detected; click 'Open Releases' to download.\n")
+                return
+            for attr, val in vars(self).items():
+                low = attr.lower()
+                if hasattr(val, "set") and ("fw" in low or "firm" in low or "patch" in low) and "theme" not in low:
+                    try:
+                        val.set(picked)
+                    except Exception:
+                        pass
+            self.append_log(f"\n[AUTO] Selected target file: {os.path.basename(picked)}\n")
+            self._refresh_flash_checklist()
+
+        tk.Button(
+            bar,
+            text="Auto-Detect Target",
+            command=_auto_fill_target,
+            bg="#00695C",
+            fg="#FFFFFF",
+            font=("Sans", 8, "bold"),
+            padx=6,
+            pady=2,
+        ).pack(side=tk.RIGHT, padx=4)
+
+        orig_real = self.run_real_flash
+        def _guarded_real_flash():
+            from tkinter import messagebox
+            if not messagebox.askokcancel(
+                "Pre-Flash Cable & Mode Check",
+                "Before flashing hardware:\n"
+                "1. Unplug any USB-C charging cable (keep only the K1 cable seated).\n"
+                "2. Power the radio ON while holding [PTT-A] + [=] until UPDATE... appears.\n\n"
+                "Ready to start flashing?",
+                parent=self.root,
+            ):
+                return
+            return orig_real()
+        self.run_real_flash = _guarded_real_flash
+        self.flash_btn.configure(command=self.run_real_flash)
+        self._apply_ui_complexity_mode()
 
     def _build_codeplug_tab(self):
         self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)

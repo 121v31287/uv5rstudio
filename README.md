@@ -28,6 +28,12 @@ NOTE: I HAVE NOT GOTTEN AM WORKING, Contrary to what it says further down the re
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.43.0
+
+- **Top-Bar Beginner Strip & 3-Step Readiness Checklist (Tab 02):** Added a `Simple` / `Advanced` view mode switcher (saved in `~/.uv5rstudio_ui.json`, hiding Tabs 05 and 06 in `Simple` mode) alongside live `[OK]` status lights (`1. Stock backup matched`, `2. Target firmware ready`, `3. Dry-run passed`) pinned to the top of **02 // FLASH DECK**.
+- **Target Auto-Detect & Upstream Releases Link (Tab 02):** Added `Auto-Detect Target` (matching bundled `patches/*.json` mods by variant or local `open-uv5r-mini-*.ufw` / `firmware-nrfb.bin` builds without auto-downloading factory stock `.ufw` files) and `Open Releases`.
+- **Pre-Flash Cable/Mode Guard & Radio-Aware Controls:** Added a plain-English cable and `UPDATE...` mode confirmation before hardware flashing (`PTT-A` + `=`, USB-C charger unplugged) and automatic disabling of Mini-5-only controls on non-Mini radios.
+
 ## What's New in v1.42.0
 
 - **Concise `[UV5R-DIAG]` Flash Diagnostics & `Copy Diag` Button (Tab 02):** Prints a compact, privacy-safe summary whenever a dry run or real flash fails (OS/arch, Python and `pyserial` versions, mode, selected variant, port, stock/firmware basenames, sizes, 12-char SHA-256 prefixes, firmware kind, and root failure line) with one-click clipboard copy.
