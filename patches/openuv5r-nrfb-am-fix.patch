@@ -1,42 +1,81 @@
-diff --git a/src/radio/radio.c b/src/radio/radio.c
-index 504a118..5b3dd74 100644
---- a/src/radio/radio.c
-+++ b/src/radio/radio.c
-@@ -197,7 +197,7 @@ static void demod(uint8_t m)
- 	BK4819_WriteRegister(0x73, (uint16_t)((BK4819_ReadRegister(0x73) & ~0x10u) | (m ? 0x10u : 0)));
- 	if (m == D_FIX || s_demod == D_FIX) {
- 		BK4819_WriteRegister(0x7E, (uint16_t)((BK4819_ReadRegister(0x7E) & 0x0FFFu) | (m == D_FIX ? 0xB000u : 0x3000u)));
--		BK4819_WriteRegister(0x13, m == D_FIX ? 0x03BE : gVariantRf.agc13);   /* the table's usual gain; the init's */
-+		BK4819_WriteRegister(0x13, gVariantRf.agc13);   /* the table's usual gain; the init's */
- 		s_gain = 2;
- 		s_gain_hold = 0;
- 	}
-@@ -262,7 +262,7 @@ void RADIO_Apply(void)
- 		IO_Amp(AUDIO_BEEP, false);
- 	}
- 	BK4819_SetFrequency(rx_freq());
--	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow || RADIO_IsAm());
-+	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow);
- 	demod(demod_of());
- 	if (s_demod == D_USB)
- 		BK4819_WriteRegister(0x43, 0x3658);   /* 3 kHz, 6.25 kHz mode, audio to 2.5 kHz */
-@@ -740,6 +740,10 @@ static void beep_end(void)
- #define TAIL_WEAKER_TICKS 60u
- static void tail_cut(bool sq)
- {
-+	if (RADIO_IsAm()) {
-+		if (s_cut) { s_cut = false; if (!s_beep_ms) audio(true); }
-+		return;
-+	}
- 	uint8_t o, c;
- 	bool drop, faded, cut;
+commit 4adf6cf0d3d57e18de04ca4d81b66e4b5f2fb4e8
+Author: Sean <83432253+MegaTheLEGEND@users.noreply.github.com>
+Date:   Sat Dec 12 23:54:52 2026 -0800
+
+    radio: AM audio is REG_47 type 7, not 6 (issue 60)
+    
+    Type 6 is the CTCSS low-frequency line, so airband was muffled with popping. Stock ORs 0x6640 with its FM entry
+    0x100 in AM, which is type 7, as on the UV-K5. Found by cvhviz on issue 60.
+    Builds and radio tests pass; not heard on a radio.
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+diff --git a/docs/RE-NOTES.md b/docs/RE-NOTES.md
+index e6ecce6..bb8a860 100644
+--- a/docs/RE-NOTES.md
++++ b/docs/RE-NOTES.md
+@@ -14,7 +14,9 @@ Evidence:
+   - `sub_01E3E056` = write one byte on the bus, `sub_01E3E042(5)` = short bus delay.
+ - `sub_01E4ECB4` reads REG_69, REG_6A, then REG_68, matching egzumer's
+   `BK4819_GetCxCSSScanResult()` (CDCSS high/low, then CTCSS scan result, `& 0x1FFF`).
+-- `sub_01E40AA0` writes REG_47 = `0x6040 | table[af]` (`0x6640` in one mode), matching `BK4819_SetAF()`.
++- `sub_01E40AA0` writes REG_47 = `0x6040 | table[af]`, matching `BK4819_SetAF()`. In one mode (byte `0x6A21` = 6) the
++  base is `0x6640`, so its FM entry `0x100` gives `0x6740`: audio type 7, AM (the UV-K5's number too). Type 6 is the
++  CTCSS low-frequency line; ours used it for AM until issue #60.
+ - Registers written (count of call sites):
+   `00 02 07 08 09×16 10 11 12 13 14 19 1F 21 24 26 28 2A 30 32 33 36 37 38 39 3E 3F 40 43 47 48 49 4F 51 52 54 55 5C 5D 70 71 72 75 77 78 7B 7D`
+   (16 writes to REG_09 = the AGC gain table that BK4819 init writes).
+diff --git a/src/driver/bk4819.c b/src/driver/bk4819.c
+index 179b21f..2bd7f6b 100644
+--- a/src/driver/bk4819.c
++++ b/src/driver/bk4819.c
+@@ -196,8 +196,9 @@ BK4819_CssScanResult_t BK4819_GetCxCSSScanResult(uint32_t *cdcss, uint16_t *ctcs
+  * notes of the UV-K5 open firmware (DualTachyon, Apache-2.0), used as a reference only; this code is written fresh.
+  */
  
-@@ -1042,7 +1046,7 @@ static bool cw_receive_gap(void)
- 	BK4819_WriteRegister(BK4819_REG_40, s_cw_tx.r40);
- 	BK4819_WriteRegister(BK4819_REG_50, s_cw_tx.r50);
- 	BK4819_SetFrequency(rx_freq());
--	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow || RADIO_IsAm());
-+	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow);
- 	demod(demod_of());
- 	if (s_demod == D_USB)
- 		BK4819_WriteRegister(0x43, 0x3658);
+-/* REG_47 = 0x6040 | type << 8 (V0.04: 0x6042 | type << 8); the stock app uses 0x6040 | 0x600 for AM on this radio
+- * (sub_01E40AA0, table at 0x01E5DF08: 0x000 mute, 0x100 FM, 0x200, 0x300 beep, 0x600 AM). */
++/* REG_47 = 0x6040 | type << 8 (V0.04: 0x6042 | type << 8); the types are the UV-K5's (BK4819_AF_t)
++ * (sub_01E40AA0, table at 0x01E5DF08: 0x000 mute, 0x100 FM, 0x200, 0x300 beep, 0x600). For AM it ORs the entry
++ * into 0x6640 instead of 0x6040, so AM audio is type 7. */
+ void BK4819_SetAF(BK4819_AF_t af)
+ {
+ 	BK4819_WriteRegister(BK4819_REG_47, (uint16_t)(gVariantRf.af | ((uint16_t)af << 8)));
+diff --git a/src/driver/bk4819.h b/src/driver/bk4819.h
+index e18d380..8379522 100644
+--- a/src/driver/bk4819.h
++++ b/src/driver/bk4819.h
+@@ -29,7 +29,8 @@ typedef enum {
+ 	BK4819_AF_FM   = 1,
+ 	BK4819_AF_BEEP = 3,
+ 	BK4819_AF_BB2  = 5,  /* the second baseband, which with the IF at 0 is what single sideband sounds like */
+-	BK4819_AF_AM   = 6,  /* stock value on this radio (0x6640) */
++	BK4819_AF_AM   = 7,  /* AM: stock ORs its AM base 0x6640 with FM's 0x100 (sub_01E40AA0). 6 is the CTCSS
++	                      * low-frequency line: muffled, popping airband (issue #60) */
+ } BK4819_AF_t;
+ 
+ typedef enum { BK4819_TONE_OFF = 0, BK4819_TONE_CTCSS, BK4819_TONE_DCS_N, BK4819_TONE_DCS_I } BK4819_Tone_t;
+diff --git a/testing.md b/testing.md
+index 183b4ba..e196e34 100644
+--- a/testing.md
++++ b/testing.md
+@@ -171,6 +171,7 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
+ - [ ] 840–1300 MHz: type `1296*5` MENU, 915000, 840000; UP over 660 goes to 840; something strong is heard (a 900 MHz signal near by); PTT there is refused
+ - [ ] The same in SPECTRUM and WATERFALL; 18–660 MHz is as before
+ - [ ] MENU: BANDWIDTH, MODULATION, SCAN MODE, TSCAN SAVE, RX TONE and TX TONE step through all values, both ways
++- [ ] Airband AM (issue #60): an ATIS or AWOS is clear, without popping, with AM FIX on and off
+ - [ ] AM FIX (SYSTEM): airband, near and far stations, on and off: which sounds better; the squelch still opens and closes; the S-meter doesn't jump
+ - [ ] MODULATION, USB: an SSB station on 2 m or 70 cm (or another radio's carrier, which gives a tone that changes as you tune) with squelch 0; is speech understood
+ - [ ] USB: UP and DOWN tune by 0.1 to 4 kHz (a 25th of STEP); PTT says NO TX IN AM/USB
+diff --git a/web/lib/news.js b/web/lib/news.js
+index c9c5163..54dd407 100644
+--- a/web/lib/news.js
++++ b/web/lib/news.js
+@@ -2,6 +2,7 @@
+ // the radio, at most 60 characters (the radio shows 21 a row). Newest first. at: UTC, when it was written; it counts as
+ // new for a radio whose build is older than that and a version that is newer. The apps' own are in appinfo.js (news).
+ export const SYSTEM_NEWS = [
++  { at: '2026-12-13T08:30:00Z', text: 'AM (airband) audio fixed' },
+   { at: '2026-12-13T07:30:00Z', text: 'Brighter gray for the side not in use' },
+   { at: '2026-12-13T06:40:00Z', text: 'Timed scan skips; TEMP SKIP in BUTTON MAP' },
+   { at: '2026-12-12T08:08:00Z', text: 'Theme: set the screen colors with the THEME app' },

@@ -253,32 +253,27 @@ OPENUV5R_THEME_PRESETS = {
 }
 
 
-def apply_openuv5r_theme(colors: dict, repo_dir: str = "~/uv5r-mini-v005/Open-UV5R-Mini") -> str:
-    """Write RGB565 theme macros to Open-UV5R-Mini/src/ui/theme.h (saving .orig once)."""
-    import os, shutil
-    repo = os.path.expanduser(repo_dir)
-    th = os.path.join(repo, "src", "ui", "theme.h")
+def apply_openuv5r_theme(colors: dict):
+    import os, re, shutil
+    th = os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini/src/ui/theme.h")
     orig = th + ".orig"
-    if os.path.isfile(th) and not os.path.isfile(orig):
+    if not os.path.isfile(orig):
         shutil.copy2(th, orig)
-    merged = {**OPENUV5R_THEME_DEFAULTS, **(colors or {})}
-    lines = [
-        "/* Open-UV5R-Mini: the screen's colours, in one place so every screen looks the same (RGB565). */",
-        "#ifndef UI_THEME_H",
-        "#define UI_THEME_H",
-        "",
-        '#include "driver/st7735s.h"',
-        "",
-    ]
-    for key in OPENUV5R_THEME_DEFAULTS:
-        hx = merged[key].lstrip("#")
+    text = open(th, encoding="utf-8").read()
+    for key, val in colors.items():
+        hx = val.strip().lstrip("#")
+        if len(hx) != 6:
+            continue
         r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
-        lines.append(f"#define {key:<14s} RGB565({r}, {g}, {b})")
-    lines += ["", "#endif", ""]
+        rgb565 = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+        text = re.sub(
+            rf"(#define\s+{re.escape(key)}\s+)[^
+]+",
+            rf"\g<1>0x{rgb565:04X}u",
+            text,
+        )
     with open(th, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines))
-    return th
-
+        fh.write(text)
 
 def open_openuv5r_theme_dialog(parent):
     """GUI palette editor & Mini-5 nrfb05 rebuilder for Open-UV5R-Mini src/ui/theme.h."""
