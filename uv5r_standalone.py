@@ -4359,7 +4359,7 @@ class UV5RStandaloneStudio:
                 "  Row 0 (Stock .ufw): Your matching factory stock-*.ufw backup (V0.05 for Mini-5 NRFB V0.05).\n"
                 "  Row 1 (Patch .json): Leave blank / unused (Open-UV5R-Mini does NOT use an MM9PDY .json mod).\n"
                 "  Row 2 (Flashable .ufw): Select open-uv5r-mini-nrfb05.ufw (NOT a .patch.json file).\n"
-                "  Next: Run Step 1 (--port emu), unplug USB-C charging, hold [PTT-A] + [=] until UPDATE..., then click Step 2 (19200 baud).\n"
+                "  Next: Run Step 1 (--port emu), unplug USB-C charging, hold [PTT-A] + [=] until UPDATE..., then click Step 2 (19200 baud).\n  Hidden menu: Hold [=] while powering ON to jump straight to SYSTEM -> REGION, TX LOCK, PC INSTALL, BATT RESET.\n"
             )
         else:
             body = (
