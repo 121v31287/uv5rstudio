@@ -2,7 +2,6 @@
 
 A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing themes, flashing verified firmware, managing channels, and uploading boot logos across multiple handheld radios. Massively Coded with the help from AI based on the problems Radio users have openly complained about. Have complaints? Suggestions? Ideas? Contributions? Gripes? Let me know. I want this application to do it all. Keep in mind, this application is NOT perfect. Flash at your own risk. This is a tool I made for myself, built for my system specifications. 
 
-NOTE: I HAVE NOT GOTTEN AM WORKING, Contrary to what it says further down the readme. WE'RE TRYING BUT IT IS HARDER THAN I THOUGHT. Hopefully in the future
 
 ## Screenshots
 
@@ -27,6 +26,11 @@ NOTE: I HAVE NOT GOTTEN AM WORKING, Contrary to what it says further down the re
 1. **Linux:** Install dependencies (`sudo apt install -y python3-tk python3-serial`), then run `python3 uv5r_standalone.py` or `./install_linux.sh`.
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
+
+## What's New in v1.43.1
+
+- **Upstream Open-UV5R-Mini 1.0.26 Airband AM Fix (`4adf6cf`):** Updated `patches/openuv5r-nrfb-am-fix.patch` to use `BK4819_AF_AM = 7` (`REG_47 = 0x6742` on `NRFB`, fixing muffled CTCSS-tap `type 6` audio from issue #60).
+- **Theme Header Compatibility (`apply_openuv5r_theme`):** Updated `src/ui/theme.h` patching to modify `#define COLOR_*` values in place so upstream `1.0.26`'s `THEME_Init` declaration stays intact.
 
 ## What's New in v1.43.0
 

@@ -266,12 +266,9 @@ def apply_openuv5r_theme(colors: dict):
             continue
         r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
         rgb565 = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
-        text = re.sub(
-            rf"(#define\s+{re.escape(key)}\s+)[^
-]+",
-            rf"\g<1>0x{rgb565:04X}u",
-            text,
-        )
+        pat = r"(#define\s+" + re.escape(key) + r"\s+)\S+"
+        rep = lambda mo, v=rgb565: mo.group(1) + f"0x{v:04X}u"
+        text = re.sub(pat, rep, text)
     with open(th, "w", encoding="utf-8") as fh:
         fh.write(text)
 
