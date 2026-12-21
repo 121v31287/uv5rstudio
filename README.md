@@ -27,6 +27,11 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.43.5
+
+- **Unique `APP_ID` External Flash Shelf App Installer (`install_mini_app_xmod`, Tab 06):** Moved `install_mini_app_xmod()` and `open_mini_app_installer_dialog()` above `root.mainloop()`, resolved each app's exported `APP_*` symbol via `llvm-nm` and unique `manifest.json` `APP_ID` (`--defsym=APP_ID=...`, preventing `SHELF_Put()` from replacing previously installed apps), linked with `-T src/module/module.ld` + `tools/modstamp.py`, and streamed directly via `!up xmod` + `radio_update.send_data()`.
+- **Scrollable App Picker with Live Manifest Descriptions:** Replaced the plain combobox with a themed `Listbox` showing each app's folder and `ID`, paired with a live description panel displaying `title`, `version`, `category`, `description`, and any `warning` note.
+
 ## What's New in v1.43.4
 
 - **Open-UV5R-Mini v1.0.26 Dynamic Theme Compatibility (Tab 01 & Tab 02):** Updated `apply_openuv5r_theme()` and `Update Source` to write `#define THEME_DEFAULT_* RGB565(r, g, b)` macros when present instead of overwriting `COLOR_*` (`gTheme[THEME_*]`) indirection or `THEME_Init` (holding `EXIT` at power-on skips any saved `0xB000` runtime theme record).

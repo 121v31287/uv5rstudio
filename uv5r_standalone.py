@@ -7448,6 +7448,288 @@ class UV5RStandaloneStudio:
             except Exception:
                 pass
 
+def install_mini_app_xmod(port: str, folder: str, status_cb=None):
+    """Build a UV-5R-Mini-Apps module with its unique manifest APP_ID, stamp it, and install to the shelf."""
+    import json, os, re, subprocess, sys
+    say = status_cb or (lambda _m: None)
+    apps_repo = os.path.expanduser("~/uv5r-mini-v005/UV-5R-Mini-Apps")
+    fw_repo = os.path.expanduser("~/uv5r-mini-v005/Open-UV5R-Mini")
+    tc = os.path.expanduser("~/pi32v2-llvm/bin")
+    app_dir = os.path.join(apps_repo, folder)
+    mf_path = os.path.join(app_dir, "manifest.json")
+    manifest = json.load(open(mf_path, encoding="utf-8"))
+    app_id = manifest.get("id")
+    if not isinstance(app_id, int) or not (1 <= app_id <= 254):
+        app_id = 128 + (sum(ord(ch) for ch in folder) % 120)
+    src_file = os.path.join(app_dir, manifest["source"])
+    c_txt = open(src_file, encoding="utf-8", errors="ignore").read()
+    m_def = re.search(r"\bconst\s+AppDef_t\s+(APP_[A-Za-z0-9_]+)\b|\bAppDef_t\s+(APP_[A-Za-z0-9_]+)\b", c_txt)
+    app_def_sym = (
+        (m_def.group(1) or m_def.group(2))
+        if m_def
+        else ("APP_" + manifest.get("name", folder).upper().replace(" ", "_"))
+    )
+    ver_parts = str(manifest.get("version", "1.0")).split(".")
+    ver_hex = ((int(ver_parts[0]) & 0xFF) << 8) | (
+        int(ver_parts[1]) & 0xFF if len(ver_parts) > 1 and ver_parts[1].isdigit() else 0
+    )
+    mod_h = os.path.join(fw_repo, "src", "module", "modules.h")
+    mh_txt = open(mod_h, encoding="utf-8").read() if os.path.isfile(mod_h) else ""
+    m_ram = re.search(r"#define\s+MOD_RAM\s+(0x[0-9A-Fa-f]+)", mh_txt)
+    m_sh = re.search(r"#define\s+MOD_RAM_SHARED\s+(0x[0-9A-Fa-f]+)", mh_txt)
+    app_ram = m_ram.group(1) if m_ram else "0x00100000"
+    app_ram_len = str(int(m_sh.group(1), 16)) if m_sh else "2048"
+    say(f"Building {folder} (APP_ID={app_id})...")
+    env = os.environ.copy()
+    env["PATH"] = tc + os.pathsep + env.get("PATH", "")
+    out_dir = os.path.join(fw_repo, "build", "mod")
+    os.makedirs(out_dir, exist_ok=True)
+    obj = os.path.join(out_dir, f"{folder}.o")
+    elf = os.path.join(out_dir, f"{folder}.elf")
+    bin_path = os.path.join(out_dir, f"{folder}.bin")
+
+    def _step(cmd):
+        res = subprocess.run(cmd, cwd=fw_repo, env=env, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or f"exit {res.returncode}").strip())
+
+    _step([
+        os.path.join(tc, "clang"),
+        "--target=pi32v2",
+        "-Os",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-std=c11",
+        "-Isrc",
+        f"-I{app_dir}",
+        "-c",
+        src_file,
+        "-o",
+        obj,
+    ])
+    nm = subprocess.run(
+        [os.path.join(tc, "llvm-nm"), "--defined-only", "--format=just-symbols", obj],
+        cwd=fw_repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    app_syms = [s.strip() for s in nm.stdout.splitlines() if s.strip().startswith("APP_")]
+    if app_syms:
+        app_def_sym = app_syms[0]
+    mod_args = [
+        f"--defsym=APP_DEF={app_def_sym}",
+        "--defsym=APP_AT=0x01E56000",
+        "--defsym=APP_UNITS=8",
+        f"--defsym=APP_RAM={app_ram}",
+        f"--defsym=APP_RAM_LEN={app_ram_len}",
+        f"--defsym=APP_ID={app_id}",
+        "--defsym=APP_FLAGS=12",
+        f"--defsym=APP_VER=0x{ver_hex:04X}",
+    ]
+    _step([
+        os.path.join(tc, "ld.lld"),
+        "-T",
+        "src/module/module.ld",
+        "--gc-sections",
+        *mod_args,
+        obj,
+        "-o",
+        elf,
+    ])
+    _step([os.path.join(tc, "llvm-objcopy"), "-O", "binary", elf, bin_path])
+    _step([
+        sys.executable,
+        "tools/modstamp.py",
+        "--def",
+        "src/module/modules.def",
+        "--baseline",
+        "tools/api.baseline",
+        "--bin",
+        bin_path,
+        obj,
+    ])
+    import base64, time, zlib
+    sys.path.insert(0, os.path.join(fw_repo, "tools"))
+    import radio_update as ru
+
+    blob = open(bin_path, "rb").read()
+    crc32 = zlib.crc32(blob) & 0xFFFFFFFF
+    label = manifest.get("name", folder).upper().replace(" ", "_")[:12]
+    say(f"Press MENU on radio to approve {label} (APP_ID={app_id}, {len(blob)} B)...")
+    link = ru.Link(port)
+    link.send(f"!up ask 0 1 {label}")
+    deadline = time.time() + 45.0
+    approved = False
+    while time.time() < deadline:
+        link.send("!up state")
+        resp = str(link.recv(0.4) or "")
+        if "go" in resp:
+            approved = True
+            break
+        if "@up no" in resp:
+            raise RuntimeError("Install declined on radio.")
+        time.sleep(0.25)
+    if not approved:
+        raise RuntimeError("Timed out waiting for MENU approval (or enable PC INSTALL in hidden SYSTEM menu).")
+
+    while link.recv(0.05) is not None:
+        pass
+    link.send(f"!up xmod {len(blob):X} {crc32:X}")
+    r = str(link.recv(1.0) or "")
+    if "@err" in r or "fail" in r.lower():
+        raise RuntimeError(f"xmod rejected: {r.strip()}")
+    while link.recv(0.05) is not None:
+        pass
+
+    ru.send_data(link, blob, progress=lambda a, b: say(f"Uploading {label}: {a}/{b} B..."))
+
+    link.send("!up end")
+    end_r = str(link.recv(2.0) or "")
+    if "@err" in end_r or "fail" in end_r.lower():
+        raise RuntimeError(f"!up end failed: {end_r.strip()}")
+    link.send("!up done")
+    say(f"Installed {folder} ({label}) on shelf with unique APP_ID={app_id}.")
+
+
+def open_mini_app_installer_dialog(parent, default_port="/dev/ttyUSB0"):
+    """Pick any single-file app from ~/uv5r-mini-v005/UV-5R-Mini-Apps with live manifest description."""
+    import json, os, threading
+    import tkinter as tk
+    from tkinter import messagebox
+
+    apps_repo = os.path.expanduser("~/uv5r-mini-v005/UV-5R-Mini-Apps")
+    items = []
+    if os.path.isdir(apps_repo):
+        for name in sorted(os.listdir(apps_repo)):
+            mf = os.path.join(apps_repo, name, "manifest.json")
+            if os.path.isfile(mf):
+                try:
+                    data = json.load(open(mf, encoding="utf-8"))
+                    if isinstance(data.get("source"), str) and not data.get("needs"):
+                        aid = data.get("id")
+                        title = data.get("title") or data.get("name") or name
+                        ver = data.get("version") or ""
+                        cat = data.get("category") or "App"
+                        desc = (data.get("description") or "No description provided.").strip()
+                        warn = (data.get("warning") or "").strip()
+                        label = f"{name}  (ID {aid if isinstance(aid, int) else 'auto'})"
+                        detail = f"{title}" + (f" v{ver}" if ver else "") + f"  [{cat}]\n{desc}"
+                        if warn:
+                            detail += f"\nNote: {warn}"
+                        items.append((name, label, detail))
+                except Exception:
+                    pass
+
+    win = tk.Toplevel(parent)
+    win.title("Install UV-5R-Mini App (External Flash Shelf)")
+    win.geometry("480x510")
+    win.configure(bg="#181818")
+    win.transient(parent)
+    win.lift()
+    win.focus_force()
+
+    tk.Label(
+        win,
+        text=f"Select App ({len(items)} available in UV-5R-Mini-Apps):",
+        fg="#00E5FF",
+        bg="#181818",
+        font=("Sans", 9, "bold"),
+    ).pack(anchor="w", padx=12, pady=(10, 4))
+
+    list_frame = tk.Frame(win, bg="#181818")
+    list_frame.pack(fill="both", expand=True, padx=12)
+    sb = tk.Scrollbar(list_frame)
+    sb.pack(side="right", fill="y")
+    lb = tk.Listbox(
+        list_frame,
+        yscrollcommand=sb.set,
+        bg="#0E1117",
+        fg="#E6EDF3",
+        selectbackground="#00695C",
+        selectforeground="#FFFFFF",
+        font=("Monospace", 9),
+        exportselection=False,
+    )
+    sb.config(command=lb.yview)
+    lb.pack(side="left", fill="both", expand=True)
+    for _folder, label, _detail in items:
+        lb.insert("end", label)
+
+    desc_var = tk.StringVar(value="")
+    desc_box = tk.Label(
+        win,
+        textvariable=desc_var,
+        fg="#DCE4EC",
+        bg="#10151D",
+        wraplength=436,
+        justify="left",
+        anchor="nw",
+        padx=10,
+        pady=8,
+        font=("Sans", 9),
+        relief="groove",
+        bd=1,
+    )
+    desc_box.pack(fill="x", padx=12, pady=(8, 4))
+
+    def _on_select(_event=None):
+        sel = lb.curselection()
+        if sel:
+            desc_var.set(items[sel[0]][2])
+
+    lb.bind("<<ListboxSelect>>", _on_select)
+    if items:
+        lb.selection_set(0)
+        _on_select()
+
+    tk.Label(
+        win,
+        text="Serial Port (Radio ON normally):",
+        fg="#E6EDF3",
+        bg="#181818",
+        font=("Sans", 9),
+    ).pack(anchor="w", padx=12, pady=(6, 2))
+    port_var = tk.StringVar(value=default_port)
+    tk.Entry(win, textvariable=port_var, bg="#0E1117", fg="#E6EDF3", insertbackground="#00E5FF").pack(fill="x", padx=12)
+
+    log_var = tk.StringVar(value="Ready. Pick an app above and click Build & Install.")
+    tk.Label(win, textvariable=log_var, fg="#B0BEC5", bg="#181818", wraplength=445, justify="left").pack(anchor="w", padx=12, pady=8)
+
+    def run_install():
+        sel = lb.curselection()
+        if not sel:
+            return
+        folder = items[sel[0]][0]
+        port = port_var.get().strip()
+        if not port:
+            return
+        btn.config(state="disabled")
+        def worker():
+            try:
+                install_mini_app_xmod(port, folder, status_cb=lambda m: win.after(0, log_var.set, str(m)))
+            except Exception as exc:
+                win.after(0, lambda e=exc: messagebox.showerror("App Install Error", str(e), parent=win))
+            finally:
+                win.after(0, lambda: btn.config(state="normal"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    btn = tk.Button(
+        win,
+        text="Build & Install to Shelf (!up xmod)",
+        command=run_install,
+        bg="#00695C",
+        fg="#FFFFFF",
+        font=("Sans", 9, "bold"),
+        padx=10,
+        pady=5,
+    )
+    btn.pack(pady=(0, 12))
+
+
+
 if __name__ == "__main__":
     if "--flasher-cli" in sys.argv:
         sys.argv.remove("--flasher-cli")
@@ -7542,53 +7824,3 @@ if __name__ == "__main__":
         root.mainloop()
 
 
-def open_mini_app_installer_dialog(parent, default_port="/dev/ttyUSB0"):
-    """Pick any single-file app from ~/uv5r-mini-v005/UV-5R-Mini-Apps and install via !up xmod."""
-    import json, os, threading
-    import tkinter as tk
-    from tkinter import ttk, messagebox
-
-    apps_repo = os.path.expanduser("~/uv5r-mini-v005/UV-5R-Mini-Apps")
-    choices = []
-    if os.path.isdir(apps_repo):
-        for name in sorted(os.listdir(apps_repo)):
-            mf = os.path.join(apps_repo, name, "manifest.json")
-            if os.path.isfile(mf):
-                try:
-                    data = json.load(open(mf, encoding="utf-8"))
-                    if isinstance(data.get("source"), str) and not data.get("needs"):
-                        choices.append(name)
-                except Exception:
-                    pass
-
-    win = tk.Toplevel(parent)
-    win.title("Install UV-5R-Mini App (External Flash Shelf)")
-    win.geometry("460x240")
-    tk.Label(win, text="Select App Folder (UV-5R-Mini-Apps):").pack(anchor="w", padx=12, pady=(12, 2))
-    app_var = tk.StringVar(value=choices[0] if choices else "")
-    ttk.Combobox(win, textvariable=app_var, values=choices, state="readonly").pack(fill="x", padx=12)
-
-    tk.Label(win, text="Serial Port (Radio ON normally):").pack(anchor="w", padx=12, pady=(10, 2))
-    port_var = tk.StringVar(value=default_port)
-    tk.Entry(win, textvariable=port_var).pack(fill="x", padx=12)
-
-    log_var = tk.StringVar(value="Ready. Press MENU on the radio when prompted.")
-    tk.Label(win, textvariable=log_var, wraplength=430, justify="left").pack(anchor="w", padx=12, pady=10)
-
-    def run_install():
-        folder = app_var.get().strip()
-        port = port_var.get().strip()
-        if not folder or not port:
-            return
-        btn.config(state="disabled")
-        def worker():
-            try:
-                install_mini_app_xmod(port, folder, status_cb=lambda m: win.after(0, log_var.set, str(m)))
-            except Exception as exc:
-                win.after(0, lambda e=exc: messagebox.showerror("App Install Error", str(e)))
-            finally:
-                win.after(0, lambda: btn.config(state="normal"))
-        threading.Thread(target=worker, daemon=True).start()
-
-    btn = tk.Button(win, text="Build & Install to Shelf (!up xmod)", command=run_install)
-    btn.pack(pady=(0, 12))
