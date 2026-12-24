@@ -27,6 +27,11 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.43.7
+
+- **Open-UV5R-Mini Codeplug XOR Key Auto-Detection (`detect_cp_key`, Tab 03):** Fixed `detect_cp_key()` so empty `0xFF` blocks at Channel 1 (`0x0000`) no longer default to stock `"BHT "` XOR scrambling when reading Open-UV5R-Mini (`"CO 7"`), eliminating garbled frequencies and channel names on download.
+- **Printable ASCII Channel Name Sanitizer (`decode_channel_record`):** Stripped trailing non-printable and high-byte padding cleanly when decoding channel names.
+
 ## What's New in v1.43.6
 
 - **Cross-Platform Live RF Waterfall & Band-Scope Sweeper (Tab 06, BK4819 DSP):** Added a self-contained panoramic spectrum trace (with decaying peak-hold markers and click-to-center tuning via `!w 0002AE44`) paired with a scrolling thermal waterfall (`black -> navy -> cyan -> yellow -> red -> white`) that works across Windows (`COMx`), macOS (`/dev/cu.*`), and Linux (`/dev/ttyUSB*`) with an auto-detected port selector, Refresh button, and preflight diagnostics.

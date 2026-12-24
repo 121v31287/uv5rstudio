@@ -1725,19 +1725,52 @@ def cp_crypt(data: bytes, key: bytes = b"BHT ") -> bytes:
     return bytes(out)
 
 def detect_cp_key(ser) -> bytes:
-    hdr = b"R" + struct.pack(">HB", 0x0000, 0x40)
-    ser.write(hdr)
-    resp = ser.read(4 + 0x40)
-    if len(resp) != 4 + 0x40 or resp[:4] != hdr:
-        raise IOError("Probe read at 0x0000 failed.")
-    raw = resp[4:]
-    for key in CP_KEYS:
-        dec = cp_crypt(raw, key)
-        # Check if channel 1 frequency bytes are valid BCD digits or unprogrammed 0xFF
-        f = dec[:4]
-        if f == bytes([255, 255, 255, 255]) or all(((b >> 4) <= 9 and (b & 0x0F) <= 9) for b in f):
-            return key
-    return b"BHT "
+    samples = []
+    for probe_addr in (0x0000, 0x0100, 0x0400, 0x0800, 0x1000, 0x2000):
+        hdr = b"R" + struct.pack(">HB", probe_addr, 0x40)
+        ser.write(hdr)
+        resp = ser.read(4 + 0x40)
+        if len(resp) != 4 + 0x40 or resp[:4] != hdr:
+            if probe_addr == 0x0000:
+                raise IOError("Probe read at 0x0000 failed.")
+            continue
+        raw = resp[4:]
+        for off in (0, 32):
+            rec_raw = raw[off:off + 32]
+            if rec_raw[:4] != b"\xff\xff\xff\xff":
+                samples.append(rec_raw)
+        if len(samples) >= 4:
+            break
+
+    if not samples:
+        # All probed slots empty: check 0x9040 settings header for Open-UV5R-Mini UIN1 marker ("CO 7")
+        hdr9 = b"R" + struct.pack(">HB", 0x9000, 0x50)
+        ser.write(hdr9)
+        r9 = ser.read(4 + 0x50)
+        if len(r9) == 4 + 0x50 and r9[:4] == hdr9:
+            if b"UIN1" in cp_crypt(r9[4:], b"CO 7"):
+                return b"CO 7"
+        return b"CO 7"
+
+    best_key, best_score = b"CO 7", -1
+    for key in (b"CO 7", b"BHT "):
+        score = 0
+        for rec_raw in samples:
+            dec = cp_crypt(rec_raw, key)
+            f = dec[:4]
+            if all(((b >> 4) <= 9 and (b & 0x0F) <= 9) for b in f):
+                hz = lbcd_to_hz(f)
+                if 18_000_000 <= hz <= 600_000_000:
+                    score += 10
+                elif hz > 0:
+                    score += 3
+            nm = dec[20:32].split(b"\xff")[0].split(b"\x00")[0]
+            if nm and all(0x20 <= b <= 0x7E for b in nm):
+                score += 5
+        if score > best_score:
+            best_score = score
+            best_key = key
+    return best_key
 
 def cp_handshake(ser):
     ser.reset_input_buffer()
@@ -2345,7 +2378,14 @@ def decode_channel_record(loc: int, rec: bytes) -> dict:
     power = ["High", "Mid", "Low"][pwr_idx] if pwr_idx < 3 else "High"
     wide = (rec[15] >> 1) & 1
     scan = (rec[15] >> 5) & 1
-    name = rec[20:32].split(b"\xff")[0].split(b"\x00")[0].decode("ascii", errors="replace").strip()
+    raw_nm = rec[20:32].split(b"\xff")[0].split(b"\x00")[0]
+    clean_chars = []
+    for _b in raw_nm:
+        if 0x20 <= _b <= 0x7E:
+            clean_chars.append(chr(_b))
+        else:
+            break
+    name = "".join(clean_chars).strip()
 
     return {
         "Location": str(loc),
