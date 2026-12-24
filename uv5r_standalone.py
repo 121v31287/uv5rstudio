@@ -7502,13 +7502,100 @@ def open_rf_waterfall_sweeper(parent, default_port=""):
         serial = None
         list_ports = None
 
+    _ADPCM_STEP = (
+        7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+        130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060,
+        1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484,
+        7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+    )
+    _ADPCM_MOVE = (-1, -1, -1, -1, 2, 4, 6, 8)
+
+    def _decode_uv5r_adpcm_line(line):
+        if len(line) != 85:
+            return None
+        vals = [ord(ch) - 48 for ch in line[1:]]
+        if any(v < 0 or v > 63 for v in vals):
+            return None
+        st = vals[0] | (vals[1] << 6) | (vals[2] << 12) | (vals[3] << 18)
+        pred = st & 0xFFFF
+        if pred >= 0x8000:
+            pred -= 0x10000
+        index = min(88, (st >> 16) & 0xFF)
+        pcm = bytearray(240)
+        out_i = 0
+        for off in range(4, 84, 4):
+            w = vals[off] | (vals[off + 1] << 6) | (vals[off + 2] << 12) | (vals[off + 3] << 18)
+            for b in range(3):
+                byte = (w >> (8 * b)) & 0xFF
+                for c in (byte & 0x0F, byte >> 4):
+                    step = _ADPCM_STEP[index]
+                    diff = step >> 3
+                    if c & 4:
+                        diff += step
+                    if c & 2:
+                        diff += step >> 1
+                    if c & 1:
+                        diff += step >> 2
+                    pred += -diff if (c & 8) else diff
+                    if pred > 32767:
+                        pred = 32767
+                    elif pred < -32768:
+                        pred = -32768
+                    index = max(0, min(88, index + _ADPCM_MOVE[c & 7]))
+                    struct.pack_into("<h", pcm, out_i, pred)
+                    out_i += 2
+        return bytes(pcm)
+
+    class _PcAudioSink:
+        """Cross-platform 6000 Hz mono s16le PCM playback pipe (paplay / aplay / sounddevice)."""
+        def __init__(self):
+            import shutil, subprocess
+            self.proc = None
+            self.sd_stream = None
+            for cmd in (
+                ["paplay", "--raw", "--rate=6000", "--channels=1", "--format=s16le"],
+                ["aplay", "-q", "-t", "raw", "-r", "6000", "-c", "1", "-f", "S16_LE"],
+            ):
+                if shutil.which(cmd[0]):
+                    self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+                    return
+            try:
+                import sounddevice as sd
+                self.sd_stream = sd.RawOutputStream(samplerate=6000, channels=1, dtype="int16")
+                self.sd_stream.start()
+            except Exception as exc:
+                raise RuntimeError(f"No audio backend found (install pulseaudio-utils/alsa-utils or sounddevice): {exc}")
+
+        def write(self, pcm_bytes):
+            if self.proc and self.proc.stdin:
+                self.proc.stdin.write(pcm_bytes)
+                self.proc.stdin.flush()
+            elif self.sd_stream:
+                self.sd_stream.write(pcm_bytes)
+
+        def close(self):
+            try:
+                if self.proc:
+                    if self.proc.stdin:
+                        self.proc.stdin.close()
+                    self.proc.terminate()
+            except Exception:
+                pass
+            try:
+                if self.sd_stream:
+                    self.sd_stream.stop()
+                    self.sd_stream.close()
+            except Exception:
+                pass
+
     class _MiniSerialLink:
         """Self-contained 115200-baud monitor link (no external Open-UV5R-Mini checkout required)."""
-        def __init__(self, port):
+        def __init__(self, port, audio_cb=None):
             if serial is None:
                 raise RuntimeError("pyserial is not installed (run: pip install pyserial)")
             self.s = serial.serial_for_url(port, 115200, timeout=0.005)
             self.buf = b""
+            self.audio_cb = audio_cb
 
         def send(self, line):
             self.s.write((line + "\r\n").encode("latin1"))
@@ -7520,6 +7607,10 @@ def open_rf_waterfall_sweeper(parent, default_port=""):
                 i = self.buf.find(b"\n")
                 if i >= 0:
                     ln, self.buf = self.buf[:i].strip().decode("latin1", errors="ignore"), self.buf[i + 1:]
+                    if ln.startswith("%"):
+                        if self.audio_cb is not None:
+                            self.audio_cb(ln[1:])
+                        continue
                     if ln.startswith("@"):
                         return ln
                     continue
@@ -7684,7 +7775,7 @@ def open_rf_waterfall_sweeper(parent, default_port=""):
     wf_cv = tk.Canvas(win, width=W, height=H_WF, bg="#060A16", highlightthickness=1, highlightbackground="#30363D")
     wf_cv.pack(padx=8, pady=(0, 8))
 
-    state = {"running": False, "freqs": [], "peaks": [], "wf_rows": [], "link": None, "smooth_floor": None, "reg37": None}
+    state = {"running": False, "audio_on": False, "audio_frames": 0, "freqs": [], "peaks": [], "wf_rows": [], "link": None, "smooth_floor": None, "reg37": None}
 
     def _tune_freq(mhz):
         f10 = int(round(mhz * 100000.0))
@@ -7813,10 +7904,27 @@ def open_rf_waterfall_sweeper(parent, default_port=""):
             state["wf_rows"] = []
             state["smooth_floor"] = None
 
+            audio_sink = None
+            def _on_audio_frame(payload):
+                nonlocal audio_sink
+                if not state["audio_on"]:
+                    return
+                pcm = _decode_uv5r_adpcm_line(payload)
+                if not pcm:
+                    return
+                try:
+                    if audio_sink is None:
+                        audio_sink = _PcAudioSink()
+                    audio_sink.write(pcm)
+                    state["audio_frames"] += 1
+                except Exception as ae:
+                    state["audio_on"] = False
+                    win.after(0, lambda err=ae: status_var.set(f"PC Audio error: {err}"))
+
             if not demo_var.get():
                 p = port_var.get().strip() or _scan_ports()[0]
                 try:
-                    link = _MiniSerialLink(p)
+                    link = _MiniSerialLink(p, audio_cb=_on_audio_frame)
                 except Exception as pe:
                     raise RuntimeError(
                         f"Cannot open {p} ({pe}). Close CHIRP/other apps; on Linux check dialout group."
@@ -7834,6 +7942,8 @@ def open_rf_waterfall_sweeper(parent, default_port=""):
                     raise RuntimeError(
                         f"No reply on {p}. Turn radio ON normally (not UPDATE mode) with K1 cable seated firmly."
                     )
+                if state["audio_on"]:
+                    link.send("!audio 1")
 
             def _read_ram_bytes(addr, count):
                 while link.recv(0.002) is not None:
@@ -7956,7 +8066,13 @@ def open_rf_waterfall_sweeper(parent, default_port=""):
         finally:
             state["running"] = False
             if link is not None:
+                try:
+                    link.send("!audio 0")
+                except Exception:
+                    pass
                 link.close()
+            if audio_sink is not None:
+                audio_sink.close()
             state["link"] = None
             if win.winfo_exists():
                 win.after(0, lambda: btn_run.config(text="Start Sweep", bg="#00695C"))
@@ -7983,6 +8099,38 @@ def open_rf_waterfall_sweeper(parent, default_port=""):
         pady=3,
     )
     btn_run.pack(side="left")
+
+    def _toggle_audio():
+        state["audio_on"] = not state["audio_on"]
+        if state["audio_on"]:
+            state["audio_frames"] = 0
+            btn_aud.config(text="USB Audio (RX-Wire/Digital): ON", bg="#1565C0")
+            if state["link"] is not None:
+                try:
+                    state["link"].send("!audio 1")
+                except Exception:
+                    pass
+            status_var.set("USB Audio (!audio 1) ON — Note: requires internal RX-wire mod or digital mode. On stock radios, press MENU on radio to tune VFO & unplug K1 cable for speaker audio.")
+        else:
+            btn_aud.config(text="USB Audio (RX-Wire/Digital): OFF", bg="#21262D")
+            if state["link"] is not None:
+                try:
+                    state["link"].send("!audio 0")
+                except Exception:
+                    pass
+            status_var.set("PC Audio (!audio 0) stopped.")
+
+    btn_aud = tk.Button(
+        ctrl2,
+        text="USB Audio (RX-Wire/Digital): OFF",
+        command=_toggle_audio,
+        bg="#21262D",
+        fg="#FFFFFF",
+        font=("Sans", 9, "bold"),
+        padx=10,
+        pady=3,
+    )
+    btn_aud.pack(side="left", padx=(6, 0))
 
     def _on_close():
         state["running"] = False

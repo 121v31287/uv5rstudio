@@ -26,6 +26,11 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.43.8
+
+- **6 kHz IMA ADPCM USB Audio Streamer (`!audio 1`, Tab 06):** Added live 6 kHz IMA ADPCM decoding and cross-platform PCM playback (`paplay` / `aplay` / `sounddevice`) inside the **Live RF Waterfall & Band-Scope Sweeper** for RX-wire modded and digital-mode radios.
+- **Clear Hardware Audio Guidance (Idiot-Proof UX):** Labeled the USB audio toggle as `USB Audio (RX-Wire/Digital)` and added inline status guidance explaining that inserting a standard K1-to-USB programming cable physically disconnects the radio's internal speaker (and carries serial data only, not analog audio)—to hear audio on an unmodified radio, press `MENU` inside `WATERFALL` to tune VFO A and unplug the K1 cable (or use a 3.5 mm audio cable into PC Line-In).
+
 ## What's New in v1.43.7
 
 - **Open-UV5R-Mini Codeplug XOR Key Auto-Detection (`detect_cp_key`, Tab 03):** Fixed `detect_cp_key()` so empty `0xFF` blocks at Channel 1 (`0x0000`) no longer default to stock `"BHT "` XOR scrambling when reading Open-UV5R-Mini (`"CO 7"`), eliminating garbled frequencies and channel names on download.
