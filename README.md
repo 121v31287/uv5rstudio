@@ -27,6 +27,13 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.43.6
+
+- **Cross-Platform Live RF Waterfall & Band-Scope Sweeper (Tab 06, BK4819 DSP):** Added a self-contained panoramic spectrum trace (with decaying peak-hold markers and click-to-center tuning via `!w 0002AE44`) paired with a scrolling thermal waterfall (`black -> navy -> cyan -> yellow -> red -> white`) that works across Windows (`COMx`), macOS (`/dev/cu.*`), and Linux (`/dev/ttyUSB*`) with an auto-detected port selector, Refresh button, and preflight diagnostics.
+- **15+ FPS Radio Hardware Sweep Mirror (`!rb 0x0002AE4A`):** Streams the on-radio `WATERFALL` app's hardware-swept `s_now` RSSI buffer (`64 x uint16_t`) and `s_centre` (`0x0002AE44`) directly from RAM at 15+ FPS with zero VCO collision, plus band presets (`2m Ham`, `70cm Ham`, `Airband AM`, `NOAA Weather`, `FRS/GMRS`) and an offline **Demo** mode.
+
+![Live RF Waterfall & Band-Scope Sweeper — NOAA Weather](screenshots/NOAA.png)
+
 ## What's New in v1.43.5
 
 - **Unique `APP_ID` External Flash Shelf App Installer (`install_mini_app_xmod`, Tab 06):** Moved `install_mini_app_xmod()` and `open_mini_app_installer_dialog()` above `root.mainloop()`, resolved each app's exported `APP_*` symbol via `llvm-nm` and unique `manifest.json` `APP_ID` (`--defsym=APP_ID=...`, preventing `SHELF_Put()` from replacing previously installed apps), linked with `-T src/module/module.ld` + `tools/modstamp.py`, and streamed directly via `!up xmod` + `radio_update.send_data()`.

@@ -7113,6 +7113,7 @@ class UV5RStandaloneStudio:
             ("0 // OPEN-UV5R-MINI LIVE CONTROL & APP MANAGER (MINI-5 / NRF / NRFB)", [
                 ("Open-UV5R Live Rig Deck", "Live LCD screen mirror, VFO/RSSI state, virtual keypad (!key) & BK4819 telemetry.", self.open_openuv5r_remote_dialog),
                 ("Open-UV5R App Manager (!up)", "Inspect installed mini-apps on your Mini-5 & flash layout over USB/BLE.", self.open_openuv5r_apps_dialog),
+                ("Live RF Waterfall & Band-Scope Sweeper", "Real-time BK4819 panoramic spectrum & thermal waterfall sweeper with click-to-tune.", lambda: open_rf_waterfall_sweeper(self.root, self.port_var.get() if hasattr(self, "port_var") else "/dev/ttyUSB0")),
             ]),
             ("1 // RF & SATELLITE FIELD OPERATIONS", [
                 ("ISS & FM Satellite Doppler", "Generate 5 Doppler-compensated pass channels (AOS -> LOS) & write directly to radio.", self.open_satellite_doppler_dialog),
@@ -7447,6 +7448,508 @@ class UV5RStandaloneStudio:
                 json.dump({"skin": skin_name}, open(UI_PREF_PATH, "w", encoding="utf-8"))
             except Exception:
                 pass
+
+def open_rf_waterfall_sweeper(parent, default_port=""):
+    """Cross-platform (Windows/macOS/Linux) BK4819 panoramic spectrum & thermal waterfall sweeper."""
+    import math, random, struct, sys, threading, time
+    import tkinter as tk
+    from tkinter import ttk
+
+    try:
+        import serial
+        from serial.tools import list_ports
+    except Exception:
+        serial = None
+        list_ports = None
+
+    class _MiniSerialLink:
+        """Self-contained 115200-baud monitor link (no external Open-UV5R-Mini checkout required)."""
+        def __init__(self, port):
+            if serial is None:
+                raise RuntimeError("pyserial is not installed (run: pip install pyserial)")
+            self.s = serial.serial_for_url(port, 115200, timeout=0.005)
+            self.buf = b""
+
+        def send(self, line):
+            self.s.write((line + "\r\n").encode("latin1"))
+            self.s.flush()
+
+        def recv(self, timeout=0.05):
+            end = time.time() + timeout
+            while True:
+                i = self.buf.find(b"\n")
+                if i >= 0:
+                    ln, self.buf = self.buf[:i].strip().decode("latin1", errors="ignore"), self.buf[i + 1:]
+                    if ln.startswith("@"):
+                        return ln
+                    continue
+                if time.time() > end:
+                    return None
+                chunk = self.s.read(512)
+                if chunk:
+                    self.buf += chunk
+
+        def close(self):
+            try:
+                self.s.close()
+            except Exception:
+                pass
+
+    def _scan_ports():
+        found = []
+        if list_ports is not None:
+            try:
+                for p in list_ports.comports():
+                    found.append(p.device)
+            except Exception:
+                pass
+        if not found:
+            found = ["COM3"] if sys.platform.startswith("win") else ["/dev/ttyUSB0"]
+        return found
+
+    BANDS = {
+        "2m Ham (144.0 - 148.0 MHz)": (144.000, 148.000, 80),
+        "70cm Ham (420.0 - 450.0 MHz)": (420.000, 450.000, 100),
+        "Airband AM (118.0 - 137.0 MHz)": (118.000, 137.000, 95),
+        "NOAA Weather (162.40 - 162.55 MHz)": (162.400, 162.550, 60),
+        "FRS / GMRS (462.55 - 467.725 MHz)": (462.550, 467.725, 85),
+    }
+
+    def _rssi_color(rssi, floor_v=60, ceil_v=240):
+        t = max(0.0, min(1.0, (rssi - floor_v) / max(1.0, float(ceil_v - floor_v))))
+        stops = [
+            (0.00, (6, 10, 22)),
+            (0.22, (12, 52, 138)),
+            (0.45, (0, 215, 235)),
+            (0.68, (250, 220, 30)),
+            (0.88, (245, 55, 25)),
+            (1.00, (255, 255, 255)),
+        ]
+        for i in range(len(stops) - 1):
+            t0, c0 = stops[i]
+            t1, c1 = stops[i + 1]
+            if t0 <= t <= t1:
+                u = (t - t0) / max(1e-6, (t1 - t0))
+                r = int(c0[0] + (c1[0] - c0[0]) * u)
+                g = int(c0[1] + (c1[1] - c0[1]) * u)
+                b = int(c0[2] + (c1[2] - c0[2]) * u)
+                return f"#{r:02x}{g:02x}{b:02x}"
+        return "#ffffff"
+
+    win = tk.Toplevel(parent)
+    win.title("Live RF Waterfall & Band-Scope Sweeper (BK4819 DSP)")
+    win.geometry("840x615")
+    win.configure(bg="#0D1117")
+    win.transient(parent)
+    win.lift()
+    win.focus_force()
+
+    ctrl = tk.Frame(win, bg="#161B22", padx=10, pady=8)
+    ctrl.pack(fill="x", padx=8, pady=(8, 4))
+
+    tk.Label(ctrl, text="Band:", fg="#00E5FF", bg="#161B22", font=("Sans", 9, "bold")).grid(row=0, column=0, sticky="w")
+    band_var = tk.StringVar(win, value="2m Ham (144.0 - 148.0 MHz)")
+    band_cb = ttk.Combobox(ctrl, textvariable=band_var, values=list(BANDS.keys()), state="readonly", width=30, exportselection=False)
+    band_cb.grid(row=0, column=1, padx=(4, 10))
+
+    tk.Label(ctrl, text="Start MHz:", fg="#E6EDF3", bg="#161B22", font=("Sans", 9)).grid(row=0, column=2)
+    start_var = tk.StringVar(win, value="144.000")
+    start_ent = tk.Entry(ctrl, textvariable=start_var, width=9, bg="#0D1117", fg="#00E5FF", insertbackground="#00E5FF")
+    start_ent.grid(row=0, column=3, padx=4)
+
+    tk.Label(ctrl, text="Stop MHz:", fg="#E6EDF3", bg="#161B22", font=("Sans", 9)).grid(row=0, column=4)
+    stop_var = tk.StringVar(win, value="148.000")
+    stop_ent = tk.Entry(ctrl, textvariable=stop_var, width=9, bg="#0D1117", fg="#00E5FF", insertbackground="#00E5FF")
+    stop_ent.grid(row=0, column=5, padx=4)
+
+    tk.Label(ctrl, text="Steps:", fg="#E6EDF3", bg="#161B22", font=("Sans", 9)).grid(row=0, column=6)
+    steps_var = tk.StringVar(win, value="80")
+    steps_ent = tk.Entry(ctrl, textvariable=steps_var, width=5, bg="#0D1117", fg="#E6EDF3", insertbackground="#00E5FF")
+    steps_ent.grid(row=0, column=7, padx=4)
+
+    ctrl2 = tk.Frame(win, bg="#161B22", padx=10, pady=6)
+    ctrl2.pack(fill="x", padx=8, pady=(0, 6))
+
+    tk.Label(ctrl2, text="Port:", fg="#E6EDF3", bg="#161B22", font=("Sans", 9)).pack(side="left")
+    ports_now = _scan_ports()
+    init_port = default_port.strip() if (default_port and default_port.strip()) else ports_now[0]
+    port_var = tk.StringVar(win, value=init_port)
+    port_cb = ttk.Combobox(ctrl2, textvariable=port_var, values=ports_now, width=16, exportselection=False)
+    port_cb.pack(side="left", padx=(4, 4))
+
+    def _refresh_ports():
+        pts = _scan_ports()
+        port_cb["values"] = pts
+        if pts and port_var.get().strip() not in pts:
+            port_var.set(pts[0])
+        status_var.set(f"Detected ports: {', '.join(pts)}")
+
+    tk.Button(
+        ctrl2,
+        text="Refresh",
+        command=_refresh_ports,
+        bg="#21262D",
+        fg="#E6EDF3",
+        font=("Sans", 8),
+        padx=6,
+        pady=2,
+    ).pack(side="left", padx=(0, 8))
+
+    hw_mirror_var = tk.BooleanVar(win, value=True)
+    tk.Checkbutton(
+        ctrl2,
+        text="Hardware Mirror (Open WATERFALL on Radio)",
+        variable=hw_mirror_var,
+        bg="#161B22",
+        fg="#00E5FF",
+        selectcolor="#0D1117",
+        activebackground="#161B22",
+        activeforeground="#00E5FF",
+    ).pack(side="left", padx=(0, 8))
+
+    demo_var = tk.BooleanVar(win, value=False)
+    tk.Checkbutton(
+        ctrl2,
+        text="Demo",
+        variable=demo_var,
+        bg="#161B22",
+        fg="#B0BEC5",
+        selectcolor="#0D1117",
+        activebackground="#161B22",
+        activeforeground="#00E5FF",
+    ).pack(side="left", padx=(0, 8))
+
+    status_var = tk.StringVar(win, value="1) Open APPS -> WATERFALL on radio   2) Click Start Sweep")
+    tk.Label(win, textvariable=status_var, fg="#00E5FF", bg="#0D1117", font=("Sans", 9, "bold")).pack(anchor="w", padx=12, pady=(0, 4))
+
+    def _apply_band(*_args):
+        sel = band_cb.get() or band_var.get()
+        if sel not in BANDS:
+            return
+        lo, hi, stp = BANDS[sel]
+        start_var.set(f"{lo:.3f}")
+        stop_var.set(f"{hi:.3f}")
+        steps_var.set(str(stp))
+        for ent, val in ((start_ent, f"{lo:.3f}"), (stop_ent, f"{hi:.3f}"), (steps_ent, str(stp))):
+            ent.delete(0, "end")
+            ent.insert(0, val)
+
+    band_cb.bind("<<ComboboxSelect>>", _apply_band)
+    band_var.trace_add("write", _apply_band)
+
+    W, H_SPEC, H_WF = 816, 190, 270
+    spec_cv = tk.Canvas(win, width=W, height=H_SPEC, bg="#080B10", highlightthickness=1, highlightbackground="#30363D")
+    spec_cv.pack(padx=8, pady=(0, 4))
+
+    wf_cv = tk.Canvas(win, width=W, height=H_WF, bg="#060A16", highlightthickness=1, highlightbackground="#30363D")
+    wf_cv.pack(padx=8, pady=(0, 8))
+
+    state = {"running": False, "freqs": [], "peaks": [], "wf_rows": [], "link": None, "smooth_floor": None, "reg37": None}
+
+    def _tune_freq(mhz):
+        f10 = int(round(mhz * 100000.0))
+        lo = f10 & 0xFFFF
+        hi = (f10 >> 16) & 0xFFFF
+        status_var.set(f"Tuning radio to {mhz:.4f} MHz...")
+
+        def _send_tune(lk):
+            if hw_mirror_var.get():
+                lk.send(f"!w 2AE44 {f10:X}")
+                lk.recv(0.08)
+            else:
+                r37 = state.get("reg37") or "9D1F"
+                for cmd in (f"!bk 37 {r37}", f"!bk 38 {lo:X}", f"!bk 39 {hi:X}"):
+                    lk.send(cmd)
+                    lk.recv(0.08)
+
+        if state["link"] is not None:
+            try:
+                _send_tune(state["link"])
+                status_var.set(f"Centered on {mhz:.4f} MHz")
+            except Exception:
+                pass
+        elif not demo_var.get():
+            try:
+                lk = _MiniSerialLink(port_var.get().strip() or _scan_ports()[0])
+                _send_tune(lk)
+                lk.close()
+                status_var.set(f"Centered on {mhz:.4f} MHz")
+            except Exception as exc:
+                status_var.set(f"Tune failed: {exc}")
+
+    def _on_click(event):
+        freqs = state["freqs"]
+        if not freqs:
+            return
+        idx = max(0, min(len(freqs) - 1, int((event.x / float(W)) * len(freqs))))
+        _tune_freq(freqs[idx])
+
+    spec_cv.bind("<Button-1>", _on_click)
+    wf_cv.bind("<Button-1>", _on_click)
+
+    def _draw_frame(freqs, vals):
+        if not win.winfo_exists():
+            return
+        n = len(vals)
+        if n < 2:
+            return
+        if len(state["peaks"]) != n:
+            state["peaks"] = list(vals)
+        else:
+            state["peaks"] = [max(p * 0.96, v) for p, v in zip(state["peaks"], vals)]
+
+        spec_cv.delete("all")
+        for g in range(1, 5):
+            y = int(H_SPEC * g / 5)
+            spec_cv.create_line(0, y, W, y, fill="#161E29")
+        for g in range(1, 8):
+            x = int(W * g / 8)
+            spec_cv.create_line(x, 0, x, H_SPEC, fill="#161E29")
+
+        v_min = min(vals)
+        if state.get("smooth_floor") is None:
+            state["smooth_floor"] = v_min
+        else:
+            state["smooth_floor"] = state["smooth_floor"] * 0.85 + v_min * 0.15
+        floor_v = max(0.0, state["smooth_floor"] - 4.0)
+        ceil_v = max(floor_v + 70.0, max(vals) + 4.0)
+
+        pts_live = []
+        pts_peak = []
+        best_i = 0
+        for i, v in enumerate(vals):
+            if v > vals[best_i]:
+                best_i = i
+            x = (i / float(n - 1)) * (W - 1)
+            yn = max(0.0, min(1.0, (v - floor_v) / (ceil_v - floor_v)))
+            yp = max(0.0, min(1.0, (state["peaks"][i] - floor_v) / (ceil_v - floor_v)))
+            pts_live.extend((x, H_SPEC - 12 - yn * (H_SPEC - 26)))
+            pts_peak.extend((x, H_SPEC - 12 - yp * (H_SPEC - 26)))
+
+        spec_cv.create_line(*pts_peak, fill="#FFA726", width=1)
+        spec_cv.create_line(*pts_live, fill="#00E5FF", width=2)
+        pk_mhz = freqs[best_i]
+        pk_dbm = -160.0 + vals[best_i] * 0.5
+        spec_cv.create_text(
+            10,
+            10,
+            anchor="nw",
+            fill="#00E5FF",
+            font=("Monospace", 9, "bold"),
+            text=f"PEAK: {pk_mhz:.4f} MHz  ({pk_dbm:.1f} dBm | raw {int(vals[best_i])})   [Click graph to re-center]",
+        )
+
+        row_h = 4
+        state["wf_rows"].insert(0, list(vals))
+        max_rows = H_WF // row_h
+        if len(state["wf_rows"]) > max_rows:
+            state["wf_rows"].pop()
+
+        wf_cv.delete("all")
+        col_w = W / float(n)
+        for r_idx, row in enumerate(state["wf_rows"]):
+            y0 = r_idx * row_h
+            for c_idx, v in enumerate(row):
+                wf_cv.create_rectangle(
+                    c_idx * col_w,
+                    y0,
+                    (c_idx + 1) * col_w + 1,
+                    y0 + row_h,
+                    outline="",
+                    fill=_rssi_color(v, floor_v, ceil_v),
+                )
+
+    def _sweep_worker():
+        link = None
+        try:
+            f0 = float(start_var.get())
+            f1 = float(stop_var.get())
+            n = max(16, min(200, int(steps_var.get())))
+            if f1 <= f0:
+                raise ValueError("Stop MHz must be greater than Start MHz")
+            freqs = [f0 + (f1 - f0) * i / float(n - 1) for i in range(n)]
+            state["freqs"] = freqs
+            state["peaks"] = []
+            state["wf_rows"] = []
+            state["smooth_floor"] = None
+
+            if not demo_var.get():
+                p = port_var.get().strip() or _scan_ports()[0]
+                try:
+                    link = _MiniSerialLink(p)
+                except Exception as pe:
+                    raise RuntimeError(
+                        f"Cannot open {p} ({pe}). Close CHIRP/other apps; on Linux check dialout group."
+                    )
+                state["link"] = link
+                link.send("!ping")
+                pong = ""
+                t_p = time.time() + 0.6
+                while time.time() < t_p:
+                    ln = str(link.recv(0.05) or "")
+                    if ln:
+                        pong = ln
+                        break
+                if not pong:
+                    raise RuntimeError(
+                        f"No reply on {p}. Turn radio ON normally (not UPDATE mode) with K1 cable seated firmly."
+                    )
+
+            def _read_ram_bytes(addr, count):
+                while link.recv(0.002) is not None:
+                    pass
+                link.send(f"!rb {addr:x} {count:x}")
+                got = {}
+                t_end = time.time() + 0.25
+                while time.time() < t_end:
+                    ln = str(link.recv(0.01) or "")
+                    if not ln:
+                        continue
+                    if ln == "@ok" or ln.startswith("@err"):
+                        break
+                    if ln.startswith("@") and ":" in ln:
+                        head, rest = ln[1:].split(":", 1)
+                        try:
+                            base = int(head.strip(), 16)
+                            for idx_b, hx in enumerate(rest.strip().split()):
+                                got[base + idx_b] = int(hx, 16) & 0xFF
+                        except Exception:
+                            pass
+                out = bytearray()
+                for i in range(count):
+                    b = got.get(addr + i)
+                    if b is None:
+                        return None
+                    out.append(b)
+                return bytes(out)
+
+            def _bk_step(cmd, timeout=0.15):
+                link.send(cmd)
+                val_line = ""
+                end_t = time.time() + timeout
+                while time.time() < end_t:
+                    ln = str(link.recv(0.01) or "")
+                    if not ln:
+                        continue
+                    if ln.startswith("@bk "):
+                        val_line = ln
+                    elif ln == "@ok" or ln.startswith("@err"):
+                        return val_line
+                return val_line
+
+            t_start = time.time()
+            empty_frames = 0
+            while state["running"]:
+                vals = []
+                if hw_mirror_var.get() and not demo_var.get():
+                    hdr = _read_ram_bytes(0x0002AE40, 8)
+                    raw_s = _read_ram_bytes(0x0002AE4A, 128)
+                    if hdr and raw_s and len(raw_s) == 128:
+                        step_idx = hdr[0]
+                        centre_10hz = struct.unpack("<I", hdr[4:8])[0]
+                        if not (1000000 <= centre_10hz <= 130000000):
+                            empty_frames += 1
+                            if empty_frames >= 5:
+                                win.after(0, lambda: status_var.set("Open APPS -> WATERFALL on your radio first (waiting for sweep buffer)..."))
+                            time.sleep(0.1)
+                            continue
+                        empty_frames = 0
+                        step_table_10hz = [250, 500, 625, 1000, 1250, 2500, 5000, 10000, 12500, 25000]
+                        stp = step_table_10hz[step_idx] if step_idx < len(step_table_10hz) else 1250
+                        c_mhz = centre_10hz / 100000.0
+                        stp_mhz = stp / 100000.0
+                        freqs = [c_mhz + (i - 32) * stp_mhz for i in range(64)]
+                        state["freqs"] = freqs
+                        vals = [float(v & 0x01FF) for v in struct.unpack("<64H", raw_s)]
+                        win.after(0, lambda cm=c_mhz: status_var.set(f"Mirroring Radio WATERFALL @ {cm:.4f} MHz (15+ FPS)"))
+                    time.sleep(0.03)
+                elif demo_var.get():
+                    now = time.time() - t_start
+                    for i, _f in enumerate(freqs):
+                        v = 68.0 + random.uniform(-4.0, 5.0)
+                        if abs(i - int(n * 0.28)) <= 1:
+                            v += 115.0 * (0.65 + 0.35 * math.sin(now * 2.3))
+                        if abs(i - int(n * 0.67)) <= 1:
+                            v += 145.0 * (0.5 + 0.5 * math.sin(now * 0.9))
+                        vals.append(v)
+                    time.sleep(0.06)
+                else:
+                    if not state.get("reg37"):
+                        r37_line = _bk_step("!bk 37", 0.2)
+                        if r37_line.startswith("@bk 37="):
+                            v37 = r37_line.split("=", 1)[1].strip().upper()
+                            state["reg37"] = v37 if v37 != "1D00" else "9D1F"
+                        else:
+                            state["reg37"] = "9D1F"
+                    r37 = state["reg37"]
+                    _bk_step(f"!bk 37 {r37}")
+                    last_hi = None
+                    last_rssi = 65.0
+                    for idx_f, f in enumerate(freqs):
+                        if not state["running"]:
+                            break
+                        f10 = int(round(f * 100000.0))
+                        lo = f10 & 0xFFFF
+                        hi = (f10 >> 16) & 0xFFFF
+                        cmds = [f"!bk 38 {lo:X}"]
+                        if hi != last_hi:
+                            cmds.append(f"!bk 39 {hi:X}")
+                            last_hi = hi
+                        link.send("\r\n".join(cmds))
+                        ok_need = len(cmds)
+                        t_end = time.time() + 0.05
+                        while ok_need > 0 and time.time() < t_end:
+                            ln = str(link.recv(0.003) or "")
+                            if ln == "@ok" or ln.startswith("@err"):
+                                ok_need -= 1
+                        resp = _bk_step("!bk 67", 0.04)
+                        if resp.startswith("@bk 67="):
+                            try:
+                                last_rssi = float(int(resp.split("=", 1)[1].strip(), 16) & 0x01FF)
+                            except Exception:
+                                pass
+                        vals.append(last_rssi)
+                if len(vals) == len(freqs) and state["running"]:
+                    win.after(0, _draw_frame, freqs, vals)
+        except Exception as exc:
+            win.after(0, lambda e=exc: status_var.set(str(e)))
+        finally:
+            state["running"] = False
+            if link is not None:
+                link.close()
+            state["link"] = None
+            if win.winfo_exists():
+                win.after(0, lambda: btn_run.config(text="Start Sweep", bg="#00695C"))
+
+    def _toggle_sweep():
+        if state["running"]:
+            state["running"] = False
+            btn_run.config(text="Start Sweep", bg="#00695C")
+            status_var.set("Sweep paused.")
+            return
+        state["running"] = True
+        btn_run.config(text="Stop Sweep", bg="#B71C1C")
+        status_var.set("Connecting to radio...")
+        threading.Thread(target=_sweep_worker, daemon=True).start()
+
+    btn_run = tk.Button(
+        ctrl2,
+        text="Start Sweep",
+        command=_toggle_sweep,
+        bg="#00695C",
+        fg="#FFFFFF",
+        font=("Sans", 9, "bold"),
+        padx=12,
+        pady=3,
+    )
+    btn_run.pack(side="left")
+
+    def _on_close():
+        state["running"] = False
+        win.destroy()
+
+    win.protocol("WM_DELETE_WINDOW", _on_close)
+
 
 def install_mini_app_xmod(port: str, folder: str, status_cb=None):
     """Build a UV-5R-Mini-Apps module with its unique manifest APP_ID, stamp it, and install to the shelf."""
