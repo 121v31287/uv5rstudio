@@ -1573,6 +1573,14 @@ VARIANTS = {
         "chirp_rclass": "TDH8",
         "chirp_model": "TD-H8",
     },
+    "dm32": {
+        "label": "Baofeng DM-32 / DM-32UV (WaveX / Stock)",
+        "codeplug_only": True,
+        "proto": "dm32",
+        "max_channels": 999,
+        "chirp_rclass": "DM32UV",
+        "chirp_model": "DM-32UV",
+    },
     "uv5r_classic": {
         "label": "Baofeng UV-5R / BF-F8HP (128 Ch)",
         "codeplug_only": True,
@@ -2709,6 +2717,7 @@ class UV5RStandaloneStudio:
             highlightthickness=1, highlightbackground="#0097A7", font=("Monospace", 8, "bold")
         )
         tk.Button(vbar, text="Check Update", command=self.check_and_install_github_update, bg="#C62828", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8, pady=4).pack(side=tk.RIGHT, padx=4)
+        tk.Button(vbar, text="Radio Doctor", command=self.open_radio_doctor_wizard, bg="#00695C", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8, pady=4).pack(side=tk.RIGHT, padx=2)
         self.credits_btn.pack(side=tk.RIGHT, padx=(8, 0))
         skin_cb = ttk.Combobox(vbar, textvariable=self.ui_skin_var, values=list(APP_SKINS.keys()), state="readonly", width=14)
         skin_cb.pack(side=tk.RIGHT, padx=(4, 0))
@@ -3868,12 +3877,278 @@ class UV5RStandaloneStudio:
             tk.Button(r2, text=k, command=lambda key=k: run_mon(f"key {key} 120")).pack(side=tk.LEFT, padx=2)
         tk.Button(body, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy())).pack(anchor="e", pady=(6, 0))
         dlg.update_idletasks(); dlg.deiconify(); dlg.grab_set(); run_mon("state")
+    def open_radio_doctor_wizard(self):
+        """1-Click Guided Preflight Wizard for Windows, macOS, and Linux."""
+        pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("Radio Doctor — 1-Click Preflight & Connection Wizard")
+        dlg.geometry("680x510")
+        dlg.configure(bg=pal["bg"])
+        dlg.transient(self.root)
+
+        body = tk.Frame(dlg, bg=pal["panel"], padx=14, pady=12)
+        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        tk.Label(
+            body,
+            text="1-CLICK RADIO DOCTOR // CROSS-PLATFORM PREFLIGHT CHECK",
+            fg=pal["accent"],
+            bg=pal["panel"],
+            font=("Monospace", 10, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text="Checks USB drivers, port locks, radio power/cable state, firmware type, and auto-matches your TARGET.",
+            fg=pal["fg"],
+            bg=pal["panel"],
+            font=("Sans", 9),
+        ).pack(anchor="w", pady=(2, 8))
+
+        steps_frame = tk.Frame(body, bg="#0E1117", padx=10, pady=8, relief="groove", bd=1)
+        steps_frame.pack(fill=tk.X, pady=(0, 8))
+
+        step_rows = {}
+        for idx, title in (
+            (1, "1. USB Cable & Serial Driver"),
+            (2, "2. Port Lock & Permissions"),
+            (3, "3. Radio Power, K1 Jack & Firmware Probe"),
+            (4, "4. Variant Auto-Match & Required Files"),
+        ):
+            r = tk.Frame(steps_frame, bg="#0E1117")
+            r.pack(fill=tk.X, pady=3)
+            st_lbl = tk.Label(r, text="[WAIT]", width=8, fg="#90A4AE", bg="#0E1117", font=("Monospace", 9, "bold"))
+            st_lbl.pack(side=tk.LEFT)
+            tk.Label(r, text=title, width=36, anchor="w", fg="#E6EDF3", bg="#0E1117", font=("Sans", 9, "bold")).pack(side=tk.LEFT)
+            dt_lbl = tk.Label(r, text="Pending...", anchor="w", fg="#B0BEC5", bg="#0E1117", font=("Sans", 9))
+            dt_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            step_rows[idx] = (st_lbl, dt_lbl)
+
+        advice_box = tk.Text(body, height=9, bg="#0E1117", fg="#E6EDF3", font=("Monospace", 9), wrap="word", relief="groove", bd=1)
+        advice_box.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+
+        fix_cmd_var = tk.StringVar(dlg, value="")
+        cmd_row = tk.Frame(body, bg=pal["panel"])
+        cmd_row.pack(fill=tk.X, pady=(0, 8))
+        cmd_ent = tk.Entry(cmd_row, textvariable=fix_cmd_var, bg="#0E1117", fg="#00E5FF", font=("Monospace", 9))
+        cmd_ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+
+        def _copy_fix():
+            txt = fix_cmd_var.get().strip()
+            if txt:
+                dlg.clipboard_clear()
+                dlg.clipboard_append(txt)
+                messagebox.showinfo("Copied", f"Copied to clipboard:\n{txt}", parent=dlg)
+
+        tk.Button(cmd_row, text="Copy Fix Command", command=_copy_fix, bg="#21262D", fg="#FFFFFF", font=("Sans", 8, "bold"), padx=8).pack(side=tk.RIGHT)
+
+        def _set_step(idx, tag, color, detail):
+            st_l, dt_l = step_rows[idx]
+            st_l.configure(text=tag, fg=color)
+            dt_l.configure(text=detail, fg=color if tag == "[FAIL]" else "#E6EDF3")
+
+        def _log_adv(msg):
+            advice_box.insert(tk.END, msg + "\n")
+            advice_box.see(tk.END)
+
+        def _run_checks():
+            for i in range(1, 5):
+                _set_step(i, "[....]", "#FFD54F", "Checking...")
+            advice_box.delete("1.0", tk.END)
+            fix_cmd_var.set("")
+
+            def _worker():
+                import glob, grp, os, pwd, sys
+                try:
+                    import serial
+                    from serial.tools import list_ports
+                except Exception as exc:
+                    dlg.after(0, lambda: (
+                        _set_step(1, "[FAIL]", "#FF5252", "pyserial missing"),
+                        _log_adv(f"Install pyserial first: {sys.executable} -m pip install pyserial ({exc})"),
+                        fix_cmd_var.set(f"{sys.executable} -m pip install pyserial"),
+                    ))
+                    return
+
+                ports = []
+                try:
+                    ports = [p.device for p in list_ports.comports()]
+                except Exception:
+                    pass
+                if not ports and not sys.platform.startswith("win"):
+                    ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*") + glob.glob("/dev/cu.*"))
+
+                if not ports:
+                    def _no_port():
+                        _set_step(1, "[FAIL]", "#FF5252", "No USB serial cable detected")
+                        _set_step(2, "[SKIP]", "#90A4AE", "Waiting for cable")
+                        _set_step(3, "[SKIP]", "#90A4AE", "Waiting for cable")
+                        _set_step(4, "[SKIP]", "#90A4AE", "Waiting for cable")
+                        _log_adv("NO USB CABLE FOUND:")
+                        _log_adv("1. Plug your K1-to-USB programming cable into a USB port on your PC.")
+                        if sys.platform.startswith("win"):
+                            _log_adv("2. Windows: Open Device Manager -> Ports (COM & LPT). If a yellow triangle appears, install the CH340 or CP2102 USB-UART driver.")
+                        elif sys.platform == "darwin":
+                            _log_adv("2. macOS: Check System Settings -> Privacy & Security to allow the CH340/CP2102 driver extension.")
+                        else:
+                            _log_adv("2. Linux: Check 'dmesg | tail -n 15' right after plugging in the cable.")
+                            fix_cmd_var.set("dmesg | grep -iE 'tty|ch34|cp210' | tail -n 10")
+                    dlg.after(0, _no_port)
+                    return
+
+                chosen = self.port_var.get().strip() if hasattr(self, "port_var") else ""
+                if chosen not in ports:
+                    chosen = ports[0]
+                    if hasattr(self, "port_var"):
+                        dlg.after(0, lambda p=chosen: self.port_var.set(p))
+                dlg.after(0, lambda: _set_step(1, "[ OK ]", "#00E676", f"Found {', '.join(ports)} (using {chosen})"))
+
+                # Step 2: Port lock & permissions
+                try:
+                    s = serial.serial_for_url(chosen, 115200, timeout=0.25)
+                    s.close()
+                    dlg.after(0, lambda: _set_step(2, "[ OK ]", "#00E676", f"{chosen} is unlocked and accessible"))
+                except Exception as pe:
+                    err_txt = str(pe)
+                    def _lock_fail():
+                        _set_step(2, "[FAIL]", "#FF5252", f"Cannot open {chosen}")
+                        _set_step(3, "[SKIP]", "#90A4AE", "Blocked by port error")
+                        _set_step(4, "[SKIP]", "#90A4AE", "Blocked by port error")
+                        _log_adv(f"PORT ACCESS ERROR on {chosen}: {err_txt}")
+                        if "Permission" in err_txt and not sys.platform.startswith("win"):
+                            user = pwd.getpwuid(os.getuid()).pw_name
+                            _log_adv(f"Linux permission fix: Add '{user}' to the dialout group, then log out and back in:")
+                            fix_cmd_var.set(f"sudo usermod -aG dialout {user}")
+                        else:
+                            _log_adv("Close CHIRP, Cura, PuTTY, or any other terminal/serial app using this port, then click Run Check Again.")
+                    dlg.after(0, _lock_fail)
+                    return
+
+                # Step 3: Probe radio firmware
+                detected_fw = None
+                detected_var = None
+                sys_summary = ""
+                try:
+                    with serial.serial_for_url(chosen, 115200, timeout=0.35) as ser:
+                        try:
+                            ser.dtr = True
+                            ser.rts = True
+                        except Exception:
+                            pass
+                        ser.reset_input_buffer()
+                        ser.write(b"!up info\r\n")
+                        ser.flush()
+                        raw = ser.read(512).decode("latin1", errors="ignore")
+                        if "@sys " in raw:
+                            detected_fw = "openuv5r"
+                            sys_summary = next((ln.strip() for ln in raw.splitlines() if ln.strip().startswith("@sys ")), "")
+                            if "kind=02" in sys_summary:
+                                detected_var = "nrfb05"
+                            elif "kind=01" in sys_summary:
+                                detected_var = "nrf"
+                        else:
+                            ser.reset_input_buffer()
+                            ser.write(b"PROGRAMCOLORPROU")
+                            ser.flush()
+                            if ser.read(1) == b"\x06":
+                                detected_fw = "stock_or_prog"
+                                ser.write(b"E")
+                            else:
+                                ser.reset_input_buffer()
+                                ser.write(b"PSEARCH")
+                                ser.flush()
+                                p_ack = ser.read(32)
+                                if p_ack:
+                                    detected_fw = "dm32"
+                                    detected_var = "dm32"
+                                    sys_summary = f"DM-32 / WaveX reply: {p_ack[:16]!r}"
+                except Exception:
+                    pass
+
+                if detected_fw is None:
+                    # Check 9600-baud UPDATE bootloader handshake
+                    try:
+                        with serial.serial_for_url(chosen, 9600, timeout=0.3) as ser96:
+                            ser96.reset_input_buffer()
+                            ser96.write(b"\xA5\x5A\x00\x00")
+                            if ser96.read(16):
+                                detected_fw = "bootloader"
+                    except Exception:
+                        pass
+
+                if detected_fw == "openuv5r":
+                    dlg.after(0, lambda: (
+                        _set_step(3, "[ OK ]", "#00E676", f"Open-UV5R-Mini live ({sys_summary[:48]})"),
+                        _log_adv(f"CONNECTED: {sys_summary}"),
+                        _log_adv("Radio is ON in normal mode and responding to all Studio tools (Waterfall, App Manager, Codeplug, Boot Logo)."),
+                    ))
+                elif detected_fw == "dm32":
+                    dlg.after(0, lambda: (
+                        _set_step(3, "[ OK ]", "#00E676", f"Baofeng DM-32 / WaveX detected ({sys_summary})"),
+                        _log_adv(f"CONNECTED: {sys_summary}"),
+                        _log_adv("TARGET auto-switched to Baofeng DM-32 / DM-32UV (WaveX / Stock). Use Tab 03 Import/Export CSV for WaveX <-> CHIRP conversion."),
+                    ))
+                elif detected_fw == "stock_or_prog":
+                    dlg.after(0, lambda: (
+                        _set_step(3, "[ OK ]", "#00E676", "Radio responded in Normal Programming Mode (115200)"),
+                        _log_adv("CONNECTED: Radio answered PROGRAMCOLORPROU handshake."),
+                        _log_adv("You can read/write channels in Tab 03 right now, or hold [PTT-A] + [=] at power-on to flash Open-UV5R-Mini in Tab 02."),
+                    ))
+                elif detected_fw == "bootloader":
+                    dlg.after(0, lambda: (
+                        _set_step(3, "[ OK ]", "#FFD54F", "Radio is currently in UPDATE... Bootloader Mode (9600)"),
+                        _log_adv("UPDATE MODE DETECTED: Radio is ready for Tab 02 Flash Deck."),
+                        _log_adv("For Tab 03 Codeplug, App Manager, or Live Waterfall, power-cycle the radio ON normally without holding keys."),
+                    ))
+                else:
+                    def _no_radio():
+                        _set_step(3, "[FAIL]", "#FF5252", "No response from radio on K1 cable")
+                        _set_step(4, "[WARN]", "#FFD54F", "Check physical connection first")
+                        _log_adv("RADIO DID NOT RESPOND:")
+                        _log_adv("1. Push the 2-pin K1 plug FIRMLY into the side of the radio until it seats completely (a loose plug is the #1 cause).")
+                        _log_adv("2. Turn the radio ON normally (make sure the volume knob is clicked on and battery is charged).")
+                        _log_adv("3. Unplug any USB-C charging cable from the radio battery while using the K1 data cable.")
+                        _log_adv("4. DM-32 / WaveX users: Enable Serial / PC / CPS in MENU -> Settings -> Serial/Data Port.")
+                    dlg.after(0, _no_radio)
+                    return
+
+                # Step 4: Auto-match variant & check files
+                def _step4():
+                    if detected_var and detected_var in VARIANTS:
+                        target_lbl = VARIANTS[detected_var]["label"]
+                        if hasattr(self, "target_var"):
+                            self.target_var.set(target_lbl)
+                        if hasattr(self, "on_target_changed"):
+                            self.on_target_changed()
+                    vinfo = VARIANTS.get(self.current_variant, {})
+                    st_ok = os.path.isfile(os.path.join(STUDIO_DIR, vinfo.get("stock_file", ""))) if vinfo.get("stock_file") else True
+                    if st_ok:
+                        _set_step(4, "[ OK ]", "#00E676", f"Target: {vinfo.get('label', self.current_variant)} — Stock & files ready")
+                        _log_adv(f"READY TO GO: Target set to '{vinfo.get('label', self.current_variant)}'. Everything passed!")
+                    else:
+                        _set_step(4, "[WARN]", "#FFD54F", f"Missing {vinfo.get('stock_file')} in {STUDIO_DIR}")
+                        _log_adv(f"Place {vinfo.get('stock_file')} in {STUDIO_DIR} if you plan to flash firmware in Tab 02.")
+                dlg.after(0, _step4)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        btn_bar = tk.Frame(body, bg=pal["panel"])
+        btn_bar.pack(fill=tk.X)
+        tk.Button(btn_bar, text="Run Check Again", command=_run_checks, bg="#00695C", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT)
+        tk.Button(btn_bar, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy()), padx=10, pady=4).pack(side=tk.RIGHT)
+
+        dlg.update_idletasks()
+        dlg.deiconify()
+        dlg.grab_set()
+        _run_checks()
+
     def open_openuv5r_apps_dialog(self):
         pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
         dlg = tk.Toplevel(self.root); dlg.withdraw(); dlg.title("Open-UV5R-Mini App Manager (!up)"); dlg.configure(bg=pal["bg"]); dlg.transient(self.root)
         body = tk.Frame(dlg, bg=pal["panel"], padx=14, pady=10); body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
         info_lbl = tk.Label(body, text="Click 'Query Radio (!up info)' with Open-UV5R-Mini ON.", fg=pal["fg"], bg=pal["panel"]); info_lbl.pack(anchor="w", pady=(0, 6))
-        tk.Button(body, text="Install Mini App", command=lambda: open_mini_app_installer_dialog(dlg)).pack(anchor="w", pady=(0, 6))
+        top_act = tk.Frame(body, bg=pal["panel"]); top_act.pack(fill=tk.X, pady=(0, 6))
+        tk.Button(top_act, text="Install Mini App", command=lambda: open_mini_app_installer_dialog(dlg, self.port_var.get().strip() or "/dev/ttyUSB0"), bg="#00695C", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8).pack(side=tk.LEFT)
         atree = ttk.Treeview(body, columns=("at", "id", "size", "name"), show="headings", height=8)
         for cid, lbl, w in [("at", "Addr", 85), ("id", "ID", 45), ("size", "Size", 85), ("name", "App Name", 210)]:
             atree.heading(cid, text=lbl); atree.column(cid, width=w, anchor="center" if cid != "name" else "w")
@@ -3882,7 +4157,7 @@ class UV5RStandaloneStudio:
             port = self.port_var.get().strip()
             def _w():
                 try:
-                    lines = self._openuv_cmd(port, "up info", 5.0)
+                    lines = self._openuv5r_cmd(port, "up info", 5.0)
                     sys_l = next((l for l in lines if l.startswith("@sys ")), "")
                     mods = [l.split() for l in lines if l.startswith("@mod ")]
                     def _ui():
@@ -3892,6 +4167,29 @@ class UV5RStandaloneStudio:
                 except Exception as ex:
                     err_s = str(ex); dlg.after(0, lambda m=err_s: info_lbl.configure(text=f"[ERROR] {m}", fg="#FF3B5C"))
             threading.Thread(target=_w, daemon=True).start()
+        def remove_selected_app():
+            sel = atree.selection()
+            if not sel:
+                messagebox.showinfo("Select App", "Select an app row in the table first.", parent=dlg)
+                return
+            addr_hex = sel[0]
+            vals = atree.item(addr_hex, "values")
+            app_nm = vals[3] if len(vals) > 3 else addr_hex
+            if not messagebox.askyesno("Uninstall App", f"Remove '{app_nm}' at 0x{addr_hex}?\n\nPress MENU on the radio if prompted to confirm.", parent=dlg):
+                return
+            port = self.port_var.get().strip()
+            def _rm_worker():
+                try:
+                    addr_int = int(addr_hex, 16)
+                    cmd = f"up xrm {addr_hex}" if addr_int >= 0x100000 else f"up rm {addr_hex}"
+                    self._openuv5r_cmd(port, cmd, 15.0)
+                    self._openuv5r_cmd(port, "up done", 3.0)
+                    dlg.after(0, lambda: info_lbl.configure(text=f"Removed {app_nm} (0x{addr_hex}). Refreshing...", fg="#00E676"))
+                    query_apps()
+                except Exception as ex:
+                    err_s = str(ex); dlg.after(0, lambda m=err_s: info_lbl.configure(text=f"[REMOVE ERROR] {m}", fg="#FF3B5C"))
+            threading.Thread(target=_rm_worker, daemon=True).start()
+        tk.Button(top_act, text="Uninstall Selected App", command=remove_selected_app, bg="#B71C1C", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8).pack(side=tk.LEFT, padx=(6, 0))
         bf = tk.Frame(body, bg=pal["panel"]); bf.pack(fill=tk.X, pady=(6, 0))
         tk.Button(bf, text="Query Radio (!up info)", command=query_apps).pack(side=tk.LEFT)
         tk.Button(bf, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy())).pack(side=tk.RIGHT)
@@ -6538,10 +6836,20 @@ class UV5RStandaloneStudio:
         self._cp_append(f"Saved {os.path.basename(p)}.")
 
     def export_chirp_csv(self):
-        p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".csv", initialfile="uv5r_channels.csv", filetypes=[("CHIRP CSV", "*.csv")])
+        is_dm32 = (self.current_variant == "dm32")
+        wavex_meta = getattr(self, "wavex_meta", {})
+        default_fn = "dm32_wavex_channels.csv" if is_dm32 else "uv5r_channels.csv"
+        p = filedialog.asksaveasfilename(initialdir=STUDIO_DIR, defaultextension=".csv", initialfile=default_fn, filetypes=[("CHIRP / WaveX CSV", "*.csv")])
         if not p:
             return
-        cols = ["Location", "Name", "Frequency", "Duplex", "Offset", "Tone", "rToneFreq", "cToneFreq", "DtcsCode", "DtcsPolarity", "Mode", "Power", "Skip"]
+        if is_dm32:
+            cols = [
+                "Location", "Name", "Frequency", "Duplex", "Offset", "Tone", "rToneFreq", "cToneFreq",
+                "DtcsCode", "DtcsPolarity", "RxDtcsCode", "CrossMode", "Mode", "TStep", "Skip", "Power",
+                "Comment", "URCALL", "RPT1CALL", "RPT2CALL", "DVCODE"
+            ]
+        else:
+            cols = ["Location", "Name", "Frequency", "Duplex", "Offset", "Tone", "rToneFreq", "cToneFreq", "DtcsCode", "DtcsPolarity", "Mode", "Power", "Skip"]
         count = 0
         with open(p, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=cols)
@@ -6549,29 +6857,68 @@ class UV5RStandaloneStudio:
             for loc in range(1, VARIANTS[self.current_variant].get('max_channels', 999) + 1):
                 row = decode_channel_record(loc, self.cp_sparse[(loc - 1) * 32:loc * 32])
                 if row["Frequency"]:
-                    w.writerow(row)
+                    meta = wavex_meta.get(loc, {})
+                    if is_dm32:
+                        row["RxDtcsCode"] = meta.get("RxDtcsCode", row.get("DtcsCode", "023"))
+                        row["CrossMode"] = meta.get("CrossMode", "Tone->Tone")
+                        if meta.get("Mode"):
+                            row["Mode"] = meta["Mode"]
+                        row["TStep"] = meta.get("TStep", "5.00")
+                        row["Comment"] = meta.get("Comment", "")
+                        row["URCALL"] = meta.get("URCALL", "")
+                        row["RPT1CALL"] = meta.get("RPT1CALL", "")
+                        row["RPT2CALL"] = meta.get("RPT2CALL", "")
+                        row["DVCODE"] = meta.get("DVCODE", "")
+                    else:
+                        if row["Mode"] not in ("FM", "NFM", "AM"):
+                            row["Mode"] = "NFM"
+                    w.writerow({k: row.get(k, "") for k in cols})
                     count += 1
-        self._cp_append(f"Exported {count} channels to {os.path.basename(p)}.")
-        messagebox.showinfo("CSV Export Complete", f"Exported {count} channels to {os.path.basename(p)}.")
+        fmt_lbl = "21-column WaveX Multi-Mode CSV" if is_dm32 else "13-column CHIRP Analog CSV"
+        self._cp_append(f"Exported {count} channels ({fmt_lbl}) to {os.path.basename(p)}.")
+        messagebox.showinfo("CSV Export Complete", f"Exported {count} channels ({fmt_lbl}) to {os.path.basename(p)}.")
 
     def import_chirp_csv(self):
-        csv_p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select CHIRP CSV File", filetypes=[("CHIRP CSV", "*.csv"), ("All Files", "*.*")])
+        csv_p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select CHIRP or WaveX CSV File", filetypes=[("CHIRP / WaveX CSV", "*.csv"), ("All Files", "*.*")])
         if not csv_p:
             return
-        count = 0
+        if not hasattr(self, "wavex_meta"):
+            self.wavex_meta = {}
+        count, wx_count = 0, 0
         try:
             with open(csv_p, newline="", encoding="utf-8-sig") as f:
                 for row in csv.DictReader(f):
                     loc_s = (row.get("Location") or "").strip()
                     if loc_s.isdigit() and 1 <= int(loc_s) <= 999:
                         loc = int(loc_s)
-                        rec = encode_chirp_csv_row(row)
+                        raw_mode = (row.get("Mode") or "FM").strip().upper()
+                        cmt = (row.get("Comment") or "").strip()
+                        if raw_mode in ("DMR", "DN", "P25", "DIG", "DV", "AM") or cmt.startswith("WaveX") or row.get("URCALL"):
+                            self.wavex_meta[loc] = {
+                                "Mode": raw_mode,
+                                "RxDtcsCode": (row.get("RxDtcsCode") or "023").strip(),
+                                "CrossMode": (row.get("CrossMode") or "Tone->Tone").strip(),
+                                "TStep": (row.get("TStep") or "5.00").strip(),
+                                "Comment": cmt,
+                                "URCALL": (row.get("URCALL") or "").strip(),
+                                "RPT1CALL": (row.get("RPT1CALL") or "").strip(),
+                                "RPT2CALL": (row.get("RPT2CALL") or "").strip(),
+                                "DVCODE": (row.get("DVCODE") or "").strip(),
+                            }
+                            wx_count += 1
+                        row_clean = dict(row)
+                        if raw_mode in ("DMR", "DN", "P25", "DIG", "DV"):
+                            row_clean["Mode"] = "NFM"
+                        elif raw_mode == "AM":
+                            row_clean["Mode"] = "FM"
+                        rec = encode_chirp_csv_row(row_clean)
                         self.cp_sparse[(loc - 1) * 32:loc * 32] = rec
                         if rec != b"\xFF" * 32:
                             count += 1
             self._refresh_channel_table()
-            self._cp_append(f"[SUCCESS] Imported {count} channels from {os.path.basename(csv_p)}.")
-            messagebox.showinfo("CSV Import Complete", f"Loaded {count} channels into the table.")
+            extra_msg = f" (preserved {wx_count} WaveX digital/AM definitions)" if wx_count else ""
+            self._cp_append(f"[SUCCESS] Imported {count} channels{extra_msg} from {os.path.basename(csv_p)}.")
+            messagebox.showinfo("CSV Import Complete", f"Loaded {count} channels{extra_msg} into the table.")
         except Exception as e:
             messagebox.showerror("CSV Import Error", str(e))
 
@@ -8152,7 +8499,18 @@ def install_mini_app_xmod(port: str, folder: str, status_cb=None):
     app_id = manifest.get("id")
     if not isinstance(app_id, int) or not (1 <= app_id <= 254):
         app_id = 128 + (sum(ord(ch) for ch in folder) % 120)
-    src_file = os.path.join(app_dir, manifest["source"])
+    src_list = []
+    if isinstance(manifest.get("source"), str):
+        src_list.append(manifest["source"])
+    for key_more in ("more", "sources"):
+        extra = manifest.get(key_more)
+        if isinstance(extra, list):
+            for x in extra:
+                if isinstance(x, str) and x.endswith(".c") and x not in src_list:
+                    src_list.append(x)
+    if not src_list:
+        raise RuntimeError(f"No C source files listed in {mf_path}")
+    src_file = os.path.join(app_dir, src_list[0])
     c_txt = open(src_file, encoding="utf-8", errors="ignore").read()
     m_def = re.search(r"\bconst\s+AppDef_t\s+(APP_[A-Za-z0-9_]+)\b|\bAppDef_t\s+(APP_[A-Za-z0-9_]+)\b", c_txt)
     app_def_sym = (
@@ -8184,24 +8542,31 @@ def install_mini_app_xmod(port: str, folder: str, status_cb=None):
         if res.returncode != 0:
             raise RuntimeError((res.stderr or res.stdout or f"exit {res.returncode}").strip())
 
-    _step([
-        os.path.join(tc, "clang"),
-        "--target=pi32v2",
-        "-Os",
-        "-ffreestanding",
-        "-fno-builtin",
-        "-ffunction-sections",
-        "-fdata-sections",
-        "-std=c11",
-        "-Isrc",
-        f"-I{app_dir}",
-        "-c",
-        src_file,
-        "-o",
-        obj,
-    ])
+    objs = []
+    for idx_s, rel_c in enumerate(src_list):
+        c_full = os.path.join(app_dir, rel_c)
+        if not os.path.isfile(c_full):
+            c_full = os.path.join(fw_repo, rel_c)
+        o_full = obj if idx_s == 0 else os.path.join(out_dir, f"{folder}_{idx_s}.o")
+        _step([
+            os.path.join(tc, "clang"),
+            "--target=pi32v2",
+            "-Os",
+            "-ffreestanding",
+            "-fno-builtin",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-std=c11",
+            "-Isrc",
+            f"-I{app_dir}",
+            "-c",
+            c_full,
+            "-o",
+            o_full,
+        ])
+        objs.append(o_full)
     nm = subprocess.run(
-        [os.path.join(tc, "llvm-nm"), "--defined-only", "--format=just-symbols", obj],
+        [os.path.join(tc, "llvm-nm"), "--defined-only", "--format=just-symbols", *objs],
         cwd=fw_repo,
         env=env,
         capture_output=True,
@@ -8226,7 +8591,7 @@ def install_mini_app_xmod(port: str, folder: str, status_cb=None):
         "src/module/module.ld",
         "--gc-sections",
         *mod_args,
-        obj,
+        *objs,
         "-o",
         elf,
     ])
@@ -8240,7 +8605,7 @@ def install_mini_app_xmod(port: str, folder: str, status_cb=None):
         "tools/api.baseline",
         "--bin",
         bin_path,
-        obj,
+        *objs,
     ])
     import base64, time, zlib
     sys.path.insert(0, os.path.join(fw_repo, "tools"))
@@ -8299,7 +8664,7 @@ def open_mini_app_installer_dialog(parent, default_port="/dev/ttyUSB0"):
             if os.path.isfile(mf):
                 try:
                     data = json.load(open(mf, encoding="utf-8"))
-                    if isinstance(data.get("source"), str) and not data.get("needs"):
+                    if isinstance(data.get("source"), str):
                         aid = data.get("id")
                         title = data.get("title") or data.get("name") or name
                         ver = data.get("version") or ""

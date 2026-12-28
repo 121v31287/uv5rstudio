@@ -26,6 +26,12 @@ A self-contained, single-file Python GUI (`uv5r_standalone.py`) for customizing 
 2. **Windows:** Download `UV5R_Studio.exe` from Releases (or run `Launch_UV5R_Studio.bat`).
 3. **Normal Mode vs. Update Mode:** Use **normal power-on** for Tabs 03 and 04; hold **PTT-A + `=`** while powering on (`UPDATE...`) for Tab 02 firmware flashing.
 
+## What's New in v1.44.0
+
+- **Baofeng DM-32 / DM-32UV (WaveX & Stock) Support:** Added `Baofeng DM-32 / DM-32UV (WaveX / Stock)` to the top **TARGET** selector along with a **WaveX 21-Column Multi-Mode CSV ↔ CHIRP Analog CSV Bridge** in Tab 03 (`DMR`, `YSF/DN`, `P25`, `M17/NXDN/DIG`, `D-STAR/DV`, and `AM` metadata preserved for WaveX and auto-converted for standard CHIRP).
+- **1-Click Radio Doctor Preflight Wizard (`Radio Doctor`):** Added a cross-platform (Windows / macOS / Linux) 4-step diagnostic button in the top HUD bar checking USB drivers, port locks, `dialout` permissions, DTR/RTS serial signaling, live firmware handshakes (`!up info`, `PROGRAMCOLORPROU`, `PSEARCH`, `UPDATE` bootloader), and auto-selecting the matching radio variant.
+- **Multi-File App Compiler & One-Click App Uninstaller (`!up xrm` / `!up rm`):** Expanded **App Manager** to compile multi-file apps (`manifest["more"]` / `sources`) and uninstall selected apps directly from the radio.
+
 ## What's New in v1.43.8
 
 - **6 kHz IMA ADPCM USB Audio Streamer (`!audio 1`, Tab 06):** Added live 6 kHz IMA ADPCM decoding and cross-platform PCM playback (`paplay` / `aplay` / `sounddevice`) inside the **Live RF Waterfall & Band-Scope Sweeper** for RX-wire modded and digital-mode radios.
