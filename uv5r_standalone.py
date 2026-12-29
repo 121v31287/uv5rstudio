@@ -4168,17 +4168,36 @@ class UV5RStandaloneStudio:
                     ser.reset_input_buffer()
                     ser.write(b"PROGRAMCOLORPROU")
                     ser.flush()
-                    if ser.read(1) == b"\x06":
+                    ack_s = ser.read(1)
+                    if ack_s != b"\x06":
+                        ser.write(b"E")
+                        ser.flush()
+                        time.sleep(0.12)
+                        ser.reset_input_buffer()
+                        ser.write(b"!up info\r\n")
+                        ser.flush()
+                        raw_s = ser.read(512).decode("latin1", errors="ignore")
+                        if "@sys " in raw_s:
+                            sys_l = next((ln.strip() for ln in raw_s.splitlines() if ln.strip().startswith("@sys ")), "")
+                            det_var = "nrfb05" if "kind=02" in sys_l else ("nrf" if "kind=01" in sys_l else "nrfb05")
+                            det_label = f"{VARIANTS[det_var]['label']} ({sys_l[:36]})"
+                        else:
+                            ser.reset_input_buffer()
+                            ser.write(b"PROGRAMCOLORPROU")
+                            ser.flush()
+                            ack_s = ser.read(1)
+                    if not det_var and ack_s == b"\x06":
                         ser.write(b"R\x00\x00\x10")
                         ser.flush()
                         hdr16 = ser.read(20)
+                        ser.write(b"E")
+                        ser.flush()
                         if not hdr16:
                             det_var = "dm32"
                             det_label = f"{VARIANTS['dm32']['label']} (Update Bootloader)"
                         else:
-                            ser.write(b"E")
-                            det_var = self.current_variant if self.current_variant != "dm32" else "nrfb05"
-                            det_label = f"{VARIANTS[det_var]['label']} (Stock / Programming Mode)"
+                            det_var = self.current_variant if self.current_variant not in ("dm32", "uvk5", "tdh3", "tdh8", "uv5r_classic") else "nrfb05"
+                            det_label = f"{VARIANTS[det_var]['label']} (Stock / Open-UV5R-Mini)"
         except Exception:
             pass
 
@@ -4439,7 +4458,26 @@ class UV5RStandaloneStudio:
                             ser.reset_input_buffer()
                             ser.write(b"PROGRAMCOLORPROU")
                             ser.flush()
-                            if ser.read(1) == b"\x06":
+                            ack_p = ser.read(1)
+                            if ack_p != b"\x06":
+                                # If radio was already left in CPS mode, send 'E' to exit CPS and re-probe
+                                ser.write(b"E")
+                                ser.flush()
+                                time.sleep(0.15)
+                                ser.reset_input_buffer()
+                                ser.write(b"!up info\r\n")
+                                ser.flush()
+                                raw2 = ser.read(512).decode("latin1", errors="ignore")
+                                if "@sys " in raw2:
+                                    detected_fw = "openuv5r"
+                                    sys_summary = next((ln.strip() for ln in raw2.splitlines() if ln.strip().startswith("@sys ")), "")
+                                    detected_var = "nrfb05" if "kind=02" in sys_summary else ("nrf" if "kind=01" in sys_summary else "nrfb05")
+                                else:
+                                    ser.reset_input_buffer()
+                                    ser.write(b"PROGRAMCOLORPROU")
+                                    ser.flush()
+                                    ack_p = ser.read(1)
+                            if not detected_fw and ack_p == b"\x06":
                                 detected_fw = "stock_or_prog"
                                 try:
                                     ser.write(b"R\x00\x00\x10")
@@ -4449,10 +4487,12 @@ class UV5RStandaloneStudio:
                                         detected_fw = "dm32"
                                         detected_var = "dm32"
                                         sys_summary = "DM-32 / WaveX Update Bootloader (0x06 ACK, 32-bit flash)"
+                                    else:
+                                        detected_var = self.current_variant if self.current_variant not in ("dm32", "uvk5", "tdh3", "tdh8", "uv5r_classic") else "nrfb05"
                                 except Exception:
                                     pass
-                                if detected_fw != "dm32":
-                                    ser.write(b"E")
+                                ser.write(b"E")
+                                ser.flush()
                         if detected_fw:
                             break
                 except Exception as _pe:
