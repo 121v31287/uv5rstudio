@@ -3078,12 +3078,17 @@ class UV5RStandaloneStudio:
         dlg.grab_set()
         close_btn.focus_set()
 
-    def _on_variant_change(self, initial=False):
+    def _on_variant_change(self, initial=False, from_doctor=False):
         idx = self.var_combo.current()
         if idx < 0 and hasattr(self, "variant_var") and self.variant_var.get() in self.variant_labels:
             idx = self.variant_labels.index(self.variant_var.get())
             self.var_combo.current(idx)
-        self.current_variant = self.variant_keys[max(0, idx)]
+        new_var = self.variant_keys[max(0, idx)]
+        if not from_doctor and not initial and new_var != getattr(self, "current_variant", None):
+            self.radio_verified = False
+            if hasattr(self, "doctor_btn"):
+                self.doctor_btn.configure(text="Radio Doctor [UNVERIFIED]", bg="#E65100")
+        self.current_variant = new_var
         cfg = VARIANTS[self.current_variant]
         if hasattr(self, "hero_radio_lbl"):
             self.hero_radio_lbl.configure(text=cfg["label"], fg="#00E676" if getattr(self, "radio_verified", False) else "#00E5FF")
@@ -4429,7 +4434,7 @@ class UV5RStandaloneStudio:
                                         detected_var = "dm32"
                                         sys_summary = "DM-32 / WaveX Update Bootloader (0x06 ACK, 32-bit flash)"
                                     else:
-                                        detected_var = self.current_variant if self.current_variant not in ("dm32", "uvk5", "tdh3", "tdh8", "uv5r_classic") else "nrfb05"
+                                        detected_var = None
                                 except Exception:
                                     pass
                                 ser.write(b"E")
@@ -4496,22 +4501,30 @@ class UV5RStandaloneStudio:
                     dlg.after(0, _no_radio)
                     return
 
-                # Step 4: Auto-match variant, mark radio verified & unlock studio
+                # Step 4: Auto-match variant, mark radio verified ONLY when hardware/firmware positively matched
                 def _step4():
-                    self.radio_verified = True
-                    if hasattr(self, "doctor_btn"):
-                        self.doctor_btn.configure(text="Radio Doctor [VERIFIED]", bg="#2E7D32")
                     if detected_var and detected_var in VARIANTS:
+                        self.radio_verified = True
+                        if hasattr(self, "doctor_btn"):
+                            self.doctor_btn.configure(text="Radio Doctor [VERIFIED]", bg="#2E7D32")
                         target_lbl = VARIANTS[detected_var]["label"]
                         if hasattr(self, "variant_var"):
                             self.variant_var.set(target_lbl)
                         if hasattr(self, "_on_variant_change"):
-                            self._on_variant_change()
+                            self._on_variant_change(from_doctor=True)
+                    else:
+                        # Generic stock PROGRAMCOLORPROU replied, but exact hardware revision couldn't be queried over stock protocol
+                        self.radio_verified = True
+                        if hasattr(self, "doctor_btn"):
+                            self.doctor_btn.configure(text="Radio Doctor [STOCK ACK]", bg="#F57C00")
                     vinfo = VARIANTS.get(self.current_variant, {})
                     st_ok = os.path.isfile(os.path.join(STUDIO_DIR, vinfo.get("stock_file", ""))) if vinfo.get("stock_file") else True
-                    if st_ok:
-                        _set_step(4, "[ OK ]", "#00E676", f"VERIFIED: {vinfo.get('label', self.current_variant)} — Ready")
-                        _log_adv(f"READY TO GO: Hardware & firmware verified. Target locked to '{vinfo.get('label', self.current_variant)}'.")
+                    if detected_var and st_ok:
+                        _set_step(4, "[ OK ]", "#00E676", f"VERIFIED: {vinfo.get('label', self.current_variant)} — Exact Match")
+                        _log_adv(f"READY TO GO: Exact hardware & firmware verified -> '{vinfo.get('label', self.current_variant)}'.")
+                    elif not detected_var:
+                        _set_step(4, "[WARN]", "#FFD54F", f"Stock ACK only — Confirm '{vinfo.get('label', self.current_variant)}' matches your radio label!")
+                        _log_adv("STOCK ACK ONLY: Radio answered generic programming handshake, which does not report exact HW revision. Double-check your radio sticker before flashing!")
                     else:
                         _set_step(4, "[WARN]", "#FFD54F", f"Missing {vinfo.get('stock_file')} in {STUDIO_DIR}")
                         _log_adv(f"Place {vinfo.get('stock_file')} in {STUDIO_DIR} if you plan to flash firmware in Tab 02.")
