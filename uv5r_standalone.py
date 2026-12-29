@@ -1722,6 +1722,14 @@ VARIANTS = {
         "chirp_rclass": "DM32UV",
         "chirp_model": "DM-32UV",
     },
+    "rt950": {
+        "label": "Radtel RT-950 / RT-950 Pro (Ferrite / Stock)",
+        "codeplug_only": True,
+        "proto": "rt950",
+        "max_channels": 999,
+        "chirp_rclass": "RT950",
+        "chirp_model": "RT-950 Pro",
+    },
     "uv5r_classic": {
         "label": "Baofeng UV-5R / BF-F8HP (128 Ch)",
         "codeplug_only": True,
@@ -3106,6 +3114,8 @@ class UV5RStandaloneStudio:
             self._lock_real_flash()
             if self.current_variant == "dm32":
                 self.var_info.configure(text="Mode: WaveX Normal PC-Link USB Read/Write (999 Ch) + WaveX 21-Col / CHIRP CSV Bridge  |  Use Tab 03 (Codeplug)")
+            elif self.current_variant == "rt950":
+                self.var_info.configure(text="Mode: Radtel RT-950 Pro (Ferrite / Stock) — 999-Ch Multi-Band Codeplug & CHIRP CSV Bridge  |  Use Tab 03 (Codeplug)")
                 if hasattr(self, "banner"):
                     self.banner.configure(text="DM-32 / WAVEX READY — Use Tab 03 to Read/Write Channels Directly Over USB or Export WaveX/CHIRP CSV", bg="#006064", fg="#FFF")
             elif cfg.get("flash_bin"):
@@ -4427,6 +4437,19 @@ class UV5RStandaloneStudio:
                                     detected_var = "nrfb05"
                                 elif "kind=01" in sys_summary:
                                     detected_var = "nrf"
+                            elif "FERRITE" in raw.upper():
+                                detected_fw = "rt950_ferrite"
+                                detected_var = "rt950"
+                                sys_summary = next((ln.strip() for ln in raw.splitlines() if "FERRITE" in ln.upper()), "Radtel RT-950 Pro (Ferrite)")
+                            if not detected_fw:
+                                ser.reset_input_buffer()
+                                ser.write(b"INFO\r\n")
+                                ser.flush()
+                                raw_info = ser.read(256).decode("latin1", errors="ignore")
+                                if "FERRITE" in raw_info.upper():
+                                    detected_fw = "rt950_ferrite"
+                                    detected_var = "rt950"
+                                    sys_summary = next((ln.strip() for ln in raw_info.splitlines() if "FERRITE" in ln.upper()), "Radtel RT-950 Pro (Ferrite)")
                         # 3. Stock / Programming / DM-32 Update Bootloader (PROGRAMCOLORPROU)
                         if not detected_fw:
                             ser.reset_input_buffer()
@@ -4481,6 +4504,12 @@ class UV5RStandaloneStudio:
                         _set_step(3, "[ OK ]", "#00E676", f"Open-UV5R-Mini live ({sys_summary[:48]})"),
                         _log_adv(f"CONNECTED: {sys_summary}"),
                         _log_adv("Radio is ON in normal mode and responding to all Studio tools (Waterfall, App Manager, Codeplug, Boot Logo)."),
+                    ))
+                elif detected_fw == "rt950_ferrite":
+                    dlg.after(0, lambda: (
+                        _set_step(3, "[ OK ]", "#00E676", "Radtel RT-950 Pro (Ferrite) detected at 115200 baud!"),
+                        _log_adv(f"CONNECTED: {sys_summary}"),
+                        _log_adv("TARGET auto-switched to Radtel RT-950 / RT-950 Pro (Ferrite / Stock)."),
                     ))
                 elif detected_fw == "dm32_wavex":
                     dlg.after(0, lambda: (
