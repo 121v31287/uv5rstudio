@@ -4066,7 +4066,8 @@ class UV5RStandaloneStudio:
                                         sys_summary = "DM-32 / WaveX Update Bootloader (0x06 ACK, 32-bit flash)"
                                 except Exception:
                                     pass
-                                ser.write(b"E")
+                                if detected_fw != "dm32":
+                                    ser.write(b"E")
                             else:
                                 ser.reset_input_buffer()
                                 ser.write(b"PSEARCH")
