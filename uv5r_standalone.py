@@ -4071,7 +4071,7 @@ class UV5RStandaloneStudio:
                     return
             except Exception:
                 return
-            if not self.is_running and not self._hotplug_probing:
+            if not self.is_running and not self._hotplug_probing and not getattr(self, "_doctor_open", False):
                 try:
                     import serial.tools.list_ports
                     cur_ports = tuple(sorted(
@@ -4248,6 +4248,7 @@ class UV5RStandaloneStudio:
 
     def open_radio_doctor_wizard(self, startup_gate=False):
         """Mandatory Startup & 1-Click Preflight Wizard to verify hardware & firmware before flashing/writing."""
+        self._doctor_open = True
         pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
         dlg = tk.Toplevel(self.root)
         dlg.withdraw()
@@ -4417,10 +4418,17 @@ class UV5RStandaloneStudio:
                                 detected_var = "nrf"
                         else:
                             # WaveX DM-32 normal-mode binary Info query ('I' = 0x49)
+                            time.sleep(0.06)
                             ser.reset_input_buffer()
                             ser.write(b"\xAB\xCD\x49\x00\x00\x49")
                             ser.flush()
                             wx_hdr = ser.read(48)
+                            if b"\xAB\xCD\xC9" not in wx_hdr:
+                                time.sleep(0.08)
+                                ser.reset_input_buffer()
+                                ser.write(b"\xAB\xCD\x49\x00\x00\x49")
+                                ser.flush()
+                                wx_hdr = ser.read(48)
                             idx_ab = wx_hdr.find(b"\xAB\xCD\xC9")
                             if idx_ab != -1 and len(wx_hdr) >= idx_ab + 10:
                                 wx_len = wx_hdr[idx_ab + 3] | (wx_hdr[idx_ab + 4] << 8)
@@ -4554,6 +4562,7 @@ class UV5RStandaloneStudio:
                     parent=dlg,
                 ):
                     return
+            self._doctor_open = False
             dlg.grab_release()
             dlg.destroy()
 
