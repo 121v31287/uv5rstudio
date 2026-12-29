@@ -2868,28 +2868,32 @@ class UV5RStandaloneStudio:
         self.hud_rule = tk.Canvas(self.root, height=3, bg="#0A0C10", highlightthickness=0)
         self.hud_rule.pack(fill=tk.X)
 
-        hero_bar = tk.Frame(self.root, bg="#131C2B", pady=9, padx=14, highlightbackground="#0097A7", highlightthickness=1)
-        hero_bar.pack(fill=tk.X, padx=8, pady=(6, 2))
-        left_hero = tk.Frame(hero_bar, bg="#131C2B")
+        hero_bar = tk.Frame(self.root, bg="#101826", pady=10, padx=14, highlightbackground="#00ACC1", highlightthickness=2)
+        hero_bar.pack(fill=tk.X, padx=8, pady=(6, 4))
+        left_hero = tk.Frame(hero_bar, bg="#101826")
         left_hero.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        top_row = tk.Frame(left_hero, bg="#131C2B")
+        top_row = tk.Frame(left_hero, bg="#101826")
         top_row.pack(anchor="w")
-        tk.Label(top_row, text="ACTIVE RADIO:", fg="#8B949E", bg="#131C2B", font=("Monospace", 10, "bold")).pack(side=tk.LEFT, padx=(0, 8))
-        self.hero_radio_lbl = tk.Label(top_row, text=self.variant_labels[0], fg="#00E5FF", bg="#131C2B", font=("Sans", 13, "bold"))
+        self.hero_status_pill = tk.Label(
+            top_row, text="● UNVERIFIED", fg="#101826", bg="#FFB300",
+            font=("Monospace", 8, "bold"), padx=8, pady=2
+        )
+        self.hero_status_pill.pack(side=tk.LEFT, padx=(0, 10))
+        self.hero_radio_lbl = tk.Label(top_row, text=self.variant_labels[0], fg="#FFFFFF", bg="#101826", font=("Sans", 14, "bold"))
         self.hero_radio_lbl.pack(side=tk.LEFT)
-        self.var_info = tk.Label(left_hero, text="", fg="#CFD8DC", bg="#131C2B", font=("Sans", 9))
-        self.var_info.pack(anchor="w", pady=(2, 0))
+        self.var_info = tk.Label(left_hero, text="", fg="#B0BEC5", bg="#101826", font=("Sans", 9))
+        self.var_info.pack(anchor="w", pady=(3, 0))
 
-        right_hero = tk.Frame(hero_bar, bg="#131C2B")
+        right_hero = tk.Frame(hero_bar, bg="#101826")
         right_hero.pack(side=tk.RIGHT)
-        tk.Label(right_hero, text="SELECT RADIO MODEL:", fg="#FFD54F", bg="#131C2B", font=("Monospace", 9, "bold")).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Label(right_hero, text="RADIO MODEL:", fg="#80DEEA", bg="#101826", font=("Monospace", 9, "bold")).pack(side=tk.LEFT, padx=(0, 6))
         self.variant_var = tk.StringVar(value=self.variant_labels[0])
-        self.var_combo = ttk.Combobox(right_hero, textvariable=self.variant_var, values=self.variant_labels, state="readonly", width=34, font=("Sans", 10, "bold"))
+        self.var_combo = ttk.Combobox(right_hero, textvariable=self.variant_var, values=self.variant_labels, state="readonly", width=33, font=("Sans", 10, "bold"))
         self.var_combo.current(0)
         self.var_combo.pack(side=tk.LEFT, padx=(0, 8))
         self.var_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_variant_change())
-        tk.Button(right_hero, text="Auto-Detect Radio", command=self.open_radio_doctor_wizard, bg="#00838F", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT, padx=(0, 6))
-        tk.Button(right_hero, text="Hot-Swap Radio", command=self.hot_swap_radio, bg="#4527A0", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT)
+        tk.Button(right_hero, text="Verify / Detect", command=self.open_radio_doctor_wizard, bg="#00838F", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(right_hero, text="Hot-Swap", command=self.hot_swap_radio, bg="#4527A0", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT)
 
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
@@ -3090,8 +3094,14 @@ class UV5RStandaloneStudio:
                 self.doctor_btn.configure(text="Radio Doctor [UNVERIFIED]", bg="#E65100")
         self.current_variant = new_var
         cfg = VARIANTS[self.current_variant]
+        is_ver = getattr(self, "radio_verified", False)
         if hasattr(self, "hero_radio_lbl"):
-            self.hero_radio_lbl.configure(text=cfg["label"], fg="#00E676" if getattr(self, "radio_verified", False) else "#00E5FF")
+            self.hero_radio_lbl.configure(text=cfg["label"], fg="#00E676" if is_ver else "#FFFFFF")
+        if hasattr(self, "hero_status_pill"):
+            if is_ver:
+                self.hero_status_pill.configure(text="● VERIFIED", fg="#07130A", bg="#00E676")
+            else:
+                self.hero_status_pill.configure(text="● UNVERIFIED", fg="#101826", bg="#FFB300")
         if cfg.get("codeplug_only"):
             self._lock_real_flash()
             if self.current_variant == "dm32":
