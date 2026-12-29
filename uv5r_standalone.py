@@ -4426,15 +4426,28 @@ class UV5RStandaloneStudio:
                             if ack_p == b"\x06":
                                 detected_fw = "stock_or_prog"
                                 try:
-                                    ser.write(b"R\x00\x00\x10")
+                                    ser.write(b"M")
                                     ser.flush()
-                                    hdr16 = ser.read(20)
-                                    if not hdr16:
-                                        detected_fw = "dm32"
-                                        detected_var = "dm32"
-                                        sys_summary = "DM-32 / WaveX Update Bootloader (0x06 ACK, 32-bit flash)"
+                                    model15 = ser.read(15)
+                                    if len(model15) >= 6:
+                                        m_full = model15.split(b"\x00")[0].split(b"\xFF")[0].decode("latin1", errors="ignore").strip()
+                                        m_sub = model15[6:12].split(b"\x00")[0].split(b"\xFF")[0].decode("latin1", errors="ignore").strip()
+                                        m_txt = m_sub or m_full
+                                        if m_txt:
+                                            sys_summary = f"Model: {m_txt}"
+                                        m_up = (m_full + " " + m_sub).upper()
+                                        if "0.05" in m_up or "MINI5" in m_up or "MINI 5" in m_up or "V005" in m_up or "NRFB" in m_up or "5R" in m_up:
+                                            detected_var = "nrfb05"
+                                        elif "0.04" in m_up or "V004" in m_up:
+                                            detected_var = "nrfb"
                                     else:
-                                        detected_var = None
+                                        ser.write(b"R\x00\x00\x10")
+                                        ser.flush()
+                                        hdr16 = ser.read(20)
+                                        if not hdr16:
+                                            detected_fw = "dm32"
+                                            detected_var = "dm32"
+                                            sys_summary = "DM-32 / WaveX Update Bootloader (0x06 ACK, 32-bit flash)"
                                 except Exception:
                                     pass
                                 ser.write(b"E")
@@ -4472,9 +4485,10 @@ class UV5RStandaloneStudio:
                         _log_adv("TARGET auto-switched to Baofeng DM-32 / DM-32UV (WaveX / Stock). Use Tab 03 Import/Export CSV for WaveX <-> CHIRP conversion."),
                     ))
                 elif detected_fw == "stock_or_prog":
+                    _m_info = f" ({sys_summary})" if sys_summary else ""
                     dlg.after(0, lambda: (
-                        _set_step(3, "[ OK ]", "#00E676", "Radio responded in Normal Programming Mode (115200)"),
-                        _log_adv("CONNECTED: Radio answered PROGRAMCOLORPROU handshake."),
+                        _set_step(3, "[ OK ]", "#00E676", f"Radio responded in Normal Programming Mode{_m_info}"),
+                        _log_adv(f"CONNECTED: Radio answered PROGRAMCOLORPROU handshake{_m_info}."),
                         _log_adv("You can read/write channels in Tab 03 right now, or hold [PTT-A] + [=] at power-on to flash Open-UV5R-Mini in Tab 02."),
                     ))
                 elif detected_fw == "bootloader":
