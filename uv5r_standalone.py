@@ -4388,14 +4388,18 @@ class UV5RStandaloneStudio:
                     dlg.after(0, _lock_fail)
                     return
 
-                # Step 3: Probe radio firmware (clean WaveX binary probe first, then Open-UV5R-Mini, then Stock/Bootloader)
+                # Step 3: Probe radio firmware (2 passes so a radio just powered ON finishes booting)
                 detected_fw = None
                 detected_var = None
                 sys_summary = ""
                 probe_err = ""
                 try:
                     with serial.serial_for_url(chosen, 115200, timeout=0.45) as ser:
-                        time.sleep(0.08)
+                      for _pass in range(2):
+                        if _pass == 1:
+                            time.sleep(0.9)
+                        else:
+                            time.sleep(0.08)
                         ser.reset_input_buffer()
                         # 1. WaveX DM-32 binary Info query ('I' = 0x49) on clean line
                         ser.write(b"\xAB\xCD\x49\x00\x00\x49")
@@ -4444,6 +4448,8 @@ class UV5RStandaloneStudio:
                                     pass
                                 if detected_fw != "dm32":
                                     ser.write(b"E")
+                        if detected_fw:
+                            break
                 except Exception as _pe:
                     probe_err = str(_pe)
 
