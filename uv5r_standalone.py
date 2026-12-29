@@ -2858,7 +2858,9 @@ class UV5RStandaloneStudio:
             highlightthickness=1, highlightbackground="#0097A7", font=("Monospace", 8, "bold")
         )
         tk.Button(vbar, text="Check Update", command=self.check_and_install_github_update, bg="#C62828", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8, pady=4).pack(side=tk.RIGHT, padx=4)
-        tk.Button(vbar, text="Radio Doctor", command=self.open_radio_doctor_wizard, bg="#00695C", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8, pady=4).pack(side=tk.RIGHT, padx=2)
+        self.radio_verified = False
+        self.doctor_btn = tk.Button(vbar, text="Radio Doctor [UNVERIFIED]", command=self.open_radio_doctor_wizard, bg="#E65100", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=8, pady=4)
+        self.doctor_btn.pack(side=tk.RIGHT, padx=2)
         self.credits_btn.pack(side=tk.RIGHT, padx=(8, 0))
         skin_cb = ttk.Combobox(vbar, textvariable=self.ui_skin_var, values=list(APP_SKINS.keys()), state="readonly", width=14)
         skin_cb.pack(side=tk.RIGHT, padx=(4, 0))
@@ -4018,8 +4020,8 @@ class UV5RStandaloneStudio:
             tk.Button(r2, text=k, command=lambda key=k: run_mon(f"key {key} 120")).pack(side=tk.LEFT, padx=2)
         tk.Button(body, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy())).pack(anchor="e", pady=(6, 0))
         dlg.update_idletasks(); dlg.deiconify(); dlg.grab_set(); run_mon("state")
-    def open_radio_doctor_wizard(self):
-        """1-Click Guided Preflight Wizard for Windows, macOS, and Linux."""
+    def open_radio_doctor_wizard(self, startup_gate=False):
+        """Mandatory Startup & 1-Click Preflight Wizard to verify hardware & firmware before flashing/writing."""
         pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
         dlg = tk.Toplevel(self.root)
         dlg.withdraw()
@@ -4291,8 +4293,11 @@ class UV5RStandaloneStudio:
                     dlg.after(0, _no_radio)
                     return
 
-                # Step 4: Auto-match variant & check files
+                # Step 4: Auto-match variant, mark radio verified & unlock studio
                 def _step4():
+                    self.radio_verified = True
+                    if hasattr(self, "doctor_btn"):
+                        self.doctor_btn.configure(text="Radio Doctor [VERIFIED]", bg="#2E7D32")
                     if detected_var and detected_var in VARIANTS:
                         target_lbl = VARIANTS[detected_var]["label"]
                         if hasattr(self, "variant_var"):
@@ -4302,19 +4307,37 @@ class UV5RStandaloneStudio:
                     vinfo = VARIANTS.get(self.current_variant, {})
                     st_ok = os.path.isfile(os.path.join(STUDIO_DIR, vinfo.get("stock_file", ""))) if vinfo.get("stock_file") else True
                     if st_ok:
-                        _set_step(4, "[ OK ]", "#00E676", f"Target: {vinfo.get('label', self.current_variant)} — Stock & files ready")
-                        _log_adv(f"READY TO GO: Target set to '{vinfo.get('label', self.current_variant)}'. Everything passed!")
+                        _set_step(4, "[ OK ]", "#00E676", f"VERIFIED: {vinfo.get('label', self.current_variant)} — Ready")
+                        _log_adv(f"READY TO GO: Hardware & firmware verified. Target locked to '{vinfo.get('label', self.current_variant)}'.")
                     else:
                         _set_step(4, "[WARN]", "#FFD54F", f"Missing {vinfo.get('stock_file')} in {STUDIO_DIR}")
                         _log_adv(f"Place {vinfo.get('stock_file')} in {STUDIO_DIR} if you plan to flash firmware in Tab 02.")
+                    if startup_gate:
+                        close_btn.configure(text="Enter Studio ->", bg="#2E7D32", fg="#FFFFFF", font=("Sans", 9, "bold"))
                 dlg.after(0, _step4)
 
             threading.Thread(target=_worker, daemon=True).start()
 
+        def _on_close_gate():
+            if startup_gate and not getattr(self, "radio_verified", False):
+                if not messagebox.askyesno(
+                    "Radio Not Verified",
+                    "Hardware & firmware have NOT been verified yet.\n\n"
+                    "Flashing and USB radio writes will remain LOCKED until you run Radio Doctor.\n\n"
+                    "Continue in Offline (File-Only) Mode?",
+                    parent=dlg,
+                ):
+                    return
+            dlg.grab_release()
+            dlg.destroy()
+
         btn_bar = tk.Frame(body, bg=pal["panel"])
         btn_bar.pack(fill=tk.X)
         tk.Button(btn_bar, text="Run Check Again", command=_run_checks, bg="#00695C", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT)
-        tk.Button(btn_bar, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy()), padx=10, pady=4).pack(side=tk.RIGHT)
+        close_lbl = "Continue Offline (Files Only)" if startup_gate else "Close"
+        close_btn = tk.Button(btn_bar, text=close_lbl, command=_on_close_gate, padx=10, pady=4)
+        close_btn.pack(side=tk.RIGHT)
+        dlg.protocol("WM_DELETE_WINDOW", _on_close_gate)
 
         dlg.update_idletasks()
         dlg.deiconify()
@@ -7349,6 +7372,10 @@ class UV5RStandaloneStudio:
     def run_cp_restore(self):
         if self.is_running:
             return
+        if not getattr(self, "radio_verified", False):
+            messagebox.showwarning("Verification Required", "Please run Radio Doctor first to verify your connected radio hardware and firmware before writing over USB.")
+            self.open_radio_doctor_wizard()
+            return
         port = self.port_var.get().strip()
         if not (port.startswith("/dev/") or (port.upper().startswith("COM") or port.startswith("socket://"))):
             messagebox.showerror("No Serial Port", "Connect cable with radio powered ON normally and click Refresh.")
@@ -9185,7 +9212,8 @@ if __name__ == "__main__":
             root.destroy()
             sys.exit(0)
         root.deiconify()
-        UV5RStandaloneStudio(root)
+        app = UV5RStandaloneStudio(root)
+        root.after(180, lambda: app.open_radio_doctor_wizard(startup_gate=True))
         root.mainloop()
 
 
