@@ -7449,6 +7449,15 @@ class UV5RStandaloneStudio:
             try:
                 import serial
                 buf = bytearray(b"\xFF" * CP_SIZE)
+                if VARIANTS[self.current_variant].get("proto") == "rt950":
+                    self.root.after(0, self._cp_append, "[INFO] Radtel RT-950 Pro (Ferrite) uses Ferrite's WASM binary format over USB.")
+                    self.root.after(0, self._cp_append, "Use 'Import CHIRP CSV' to load a .ferrite-codeplug or CHIRP .csv file, edit in Tab 03, and click 'Export CHIRP CSV' to load into Ferrite Console!")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="RT-950 PRO (FERRITE) — Use 'Import CHIRP CSV' (.ferrite-codeplug / .csv) to Load & Edit Channels!", bg="#006064", fg="#FFF"))
+                    return
+                if VARIANTS[self.current_variant].get("proto") == "rt950":
+                    self.root.after(0, self._cp_append, "[INFO] Click 'Export CHIRP CSV' to save your edited RT-950 Pro channels, then import into Ferrite Console (console.ferritefw.dev) to write over USB.")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="RT-950 PRO (FERRITE) — Click 'Export CHIRP CSV' to Flash via Ferrite Console!", bg="#006064", fg="#FFF"))
+                    return
                 if VARIANTS[self.current_variant].get("proto") == "dm32":
                     with serial.serial_for_url(port, 115200, timeout=1.5) as ser:
                         try:
