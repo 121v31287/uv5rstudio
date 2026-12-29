@@ -4129,18 +4129,13 @@ class UV5RStandaloneStudio:
 
     def _silent_hotplug_probe(self, dev, heartbeat=False):
         if not heartbeat:
-            time.sleep(0.45)
+            time.sleep(0.35)
         det_var = None
         det_label = None
         try:
             import serial
-            with serial.serial_for_url(dev, 115200, timeout=0.35) as ser:
-                try:
-                    ser.dtr = True
-                    ser.rts = True
-                except Exception:
-                    pass
-                time.sleep(0.06)
+            with serial.serial_for_url(dev, 115200, timeout=0.14) as ser:
+                # 1. Fast WaveX DM-32 normal-mode check (6 bytes, 140ms max)
                 ser.reset_input_buffer()
                 ser.write(b"\xAB\xCD\x49\x00\x00\x49")
                 ser.flush()
@@ -4155,49 +4150,16 @@ class UV5RStandaloneStudio:
                     if wx_name.startswith("WAVEX DM-32"):
                         det_var = "dm32"
                         det_label = f"{VARIANTS['dm32']['label']} ({wx_name})"
+                # 2. Fast Open-UV5R-Mini normal-mode check (!up info, 140ms max — never enters CPS mode)
                 if not det_var:
                     ser.reset_input_buffer()
                     ser.write(b"!up info\r\n")
                     ser.flush()
-                    raw = ser.read(512).decode("latin1", errors="ignore")
+                    raw = ser.read(384).decode("latin1", errors="ignore")
                     if "@sys " in raw:
                         sys_l = next((ln.strip() for ln in raw.splitlines() if ln.strip().startswith("@sys ")), "")
                         det_var = "nrfb05" if "kind=02" in sys_l else ("nrf" if "kind=01" in sys_l else "nrfb05")
                         det_label = f"{VARIANTS[det_var]['label']} ({sys_l[:36]})"
-                if not det_var:
-                    ser.reset_input_buffer()
-                    ser.write(b"PROGRAMCOLORPROU")
-                    ser.flush()
-                    ack_s = ser.read(1)
-                    if ack_s != b"\x06":
-                        ser.write(b"E")
-                        ser.flush()
-                        time.sleep(0.12)
-                        ser.reset_input_buffer()
-                        ser.write(b"!up info\r\n")
-                        ser.flush()
-                        raw_s = ser.read(512).decode("latin1", errors="ignore")
-                        if "@sys " in raw_s:
-                            sys_l = next((ln.strip() for ln in raw_s.splitlines() if ln.strip().startswith("@sys ")), "")
-                            det_var = "nrfb05" if "kind=02" in sys_l else ("nrf" if "kind=01" in sys_l else "nrfb05")
-                            det_label = f"{VARIANTS[det_var]['label']} ({sys_l[:36]})"
-                        else:
-                            ser.reset_input_buffer()
-                            ser.write(b"PROGRAMCOLORPROU")
-                            ser.flush()
-                            ack_s = ser.read(1)
-                    if not det_var and ack_s == b"\x06":
-                        ser.write(b"R\x00\x00\x10")
-                        ser.flush()
-                        hdr16 = ser.read(20)
-                        ser.write(b"E")
-                        ser.flush()
-                        if not hdr16:
-                            det_var = "dm32"
-                            det_label = f"{VARIANTS['dm32']['label']} (Update Bootloader)"
-                        else:
-                            det_var = self.current_variant if self.current_variant not in ("dm32", "uvk5", "tdh3", "tdh8", "uv5r_classic") else "nrfb05"
-                            det_label = f"{VARIANTS[det_var]['label']} (Stock / Open-UV5R-Mini)"
         except Exception:
             pass
 
