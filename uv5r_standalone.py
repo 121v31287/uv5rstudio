@@ -4046,10 +4046,24 @@ class UV5RStandaloneStudio:
             tk.Button(r2, text=k, command=lambda key=k: run_mon(f"key {key} 120")).pack(side=tk.LEFT, padx=2)
         tk.Button(body, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy())).pack(anchor="e", pady=(6, 0))
         dlg.update_idletasks(); dlg.deiconify(); dlg.grab_set(); run_mon("state")
+    def _clear_radio_session_state(self):
+        self.radio_verified = False
+        self.verified_fw = None
+        self.dm32_wxc1_raw = None
+        self.dm32_rec_map = {}
+        self.wavex_meta = {}
+        self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)
+        if hasattr(self, "_refresh_channel_table"):
+            try:
+                self._refresh_channel_table()
+            except Exception:
+                pass
+
     def _start_usb_hotplug_watcher(self):
-        """Background USB serial watcher: detects unplug/replug live and auto-identifies the new radio."""
+        """Background USB & K1-jack heartbeat watcher: detects USB replug AND radio power-off/K1 swap live."""
         self._last_usb_ports = None
         self._hotplug_probing = False
+        self._hb_ticks = 0
 
         def _poll():
             try:
@@ -4078,36 +4092,14 @@ class UV5RStandaloneStudio:
                         except Exception:
                             pass
                     if not cur_ports:
-                        # Radio unplugged: clear stale buffers immediately
-                        self.radio_verified = False
-                        self.verified_fw = None
-                        self.dm32_wxc1_raw = None
-                        self.dm32_rec_map = {}
-                        self.wavex_meta = {}
-                        self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)
-                        if hasattr(self, "_refresh_channel_table"):
-                            try:
-                                self._refresh_channel_table()
-                            except Exception:
-                                pass
+                        self._clear_radio_session_state()
                         if hasattr(self, "doctor_btn"):
                             self.doctor_btn.configure(text="Radio Doctor [UNPLUGGED]", bg="#616161")
                         if hasattr(self, "hero_radio_lbl"):
-                            self.hero_radio_lbl.configure(text="No Radio Connected (USB Unplugged)", fg="#FF8A80")
-                        self.var_info.configure(text="USB cable unplugged — plug in any supported radio and turn it ON to auto-detect live...")
+                            self.hero_radio_lbl.configure(text="No USB Cable Connected", fg="#FF8A80")
+                        self.var_info.configure(text="USB cable unplugged — plug in cable & turn radio ON to auto-detect live...")
                     else:
-                        # New USB serial device plugged in: clear old radio state and auto-probe silently
-                        self.radio_verified = False
-                        self.verified_fw = None
-                        self.dm32_wxc1_raw = None
-                        self.dm32_rec_map = {}
-                        self.wavex_meta = {}
-                        self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)
-                        if hasattr(self, "_refresh_channel_table"):
-                            try:
-                                self._refresh_channel_table()
-                            except Exception:
-                                pass
+                        self._clear_radio_session_state()
                         new_dev = next((d for d in cur_ports if d not in prev_ports), cur_ports[0])
                         if hasattr(self, "port_var"):
                             self.port_var.set(new_dev)
@@ -4115,16 +4107,29 @@ class UV5RStandaloneStudio:
                             self.doctor_btn.configure(text="Detecting Radio...", bg="#E65100")
                         if hasattr(self, "hero_radio_lbl"):
                             self.hero_radio_lbl.configure(text=f"Scanning {new_dev}...", fg="#FFD54F")
-                        self.var_info.configure(text=f"New USB cable detected on {new_dev} — identifying radio & firmware automatically...")
+                        self.var_info.configure(text=f"USB cable detected on {new_dev} — identifying radio & firmware automatically...")
                         self._hotplug_probing = True
-                        threading.Thread(target=self._silent_hotplug_probe, args=(new_dev,), daemon=True).start()
+                        threading.Thread(target=self._silent_hotplug_probe, args=(new_dev, False), daemon=True).start()
+                elif cur_ports:
+                    # Cable stayed in PC: poll K1 jack every ~2.4s to detect radio power-off or K1 plug swap
+                    self._hb_ticks += 1
+                    if self._hb_ticks >= 2:
+                        self._hb_ticks = 0
+                        active_dev = self.port_var.get().strip() if hasattr(self, "port_var") else ""
+                        if active_dev not in cur_ports:
+                            active_dev = cur_ports[0]
+                            if hasattr(self, "port_var"):
+                                self.port_var.set(active_dev)
+                        self._hotplug_probing = True
+                        threading.Thread(target=self._silent_hotplug_probe, args=(active_dev, True), daemon=True).start()
 
             self.root.after(1200, _poll)
 
         self.root.after(1500, _poll)
 
-    def _silent_hotplug_probe(self, dev):
-        time.sleep(0.45)
+    def _silent_hotplug_probe(self, dev, heartbeat=False):
+        if not heartbeat:
+            time.sleep(0.45)
         det_var = None
         det_label = None
         try:
@@ -4179,21 +4184,29 @@ class UV5RStandaloneStudio:
         def _finish():
             self._hotplug_probing = False
             if det_var and det_var in VARIANTS:
-                self.radio_verified = True
-                if hasattr(self, "doctor_btn"):
-                    self.doctor_btn.configure(text="Radio Doctor [VERIFIED]", bg="#2E7D32")
-                if hasattr(self, "variant_var"):
-                    self.variant_var.set(VARIANTS[det_var]["label"])
-                if hasattr(self, "_on_variant_change"):
-                    self._on_variant_change()
-                if hasattr(self, "hero_radio_lbl") and det_label:
-                    self.hero_radio_lbl.configure(text=det_label, fg="#00E676")
+                changed = (not getattr(self, "radio_verified", False)) or (self.current_variant != det_var) or (getattr(self, "_last_det_label", "") != det_label)
+                if changed:
+                    if self.current_variant != det_var:
+                        self._clear_radio_session_state()
+                    self._last_det_label = det_label
+                    self.radio_verified = True
+                    if hasattr(self, "doctor_btn"):
+                        self.doctor_btn.configure(text="Radio Doctor [VERIFIED]", bg="#2E7D32")
+                    if hasattr(self, "variant_var"):
+                        self.variant_var.set(VARIANTS[det_var]["label"])
+                    if hasattr(self, "_on_variant_change"):
+                        self._on_variant_change()
+                    if hasattr(self, "hero_radio_lbl") and det_label:
+                        self.hero_radio_lbl.configure(text=det_label, fg="#00E676")
             else:
-                if hasattr(self, "doctor_btn"):
-                    self.doctor_btn.configure(text="Radio Doctor [CLICK TO VERIFY]", bg="#E65100")
-                if hasattr(self, "hero_radio_lbl"):
-                    self.hero_radio_lbl.configure(text=f"USB Connected ({dev}) — Turn Radio ON & Click Auto-Detect", fg="#FFD54F")
-                self.var_info.configure(text="Cable detected, but radio didn't answer yet — turn radio ON normally (or set DM-32 Cable = PC link) and click Auto-Detect.")
+                if getattr(self, "radio_verified", False) or not heartbeat:
+                    self._clear_radio_session_state()
+                    self._last_det_label = ""
+                    if hasattr(self, "doctor_btn"):
+                        self.doctor_btn.configure(text="Radio Doctor [STANDBY]", bg="#E65100")
+                    if hasattr(self, "hero_radio_lbl"):
+                        self.hero_radio_lbl.configure(text=f"Waiting for Radio on {dev} (Turn Radio ON)", fg="#FFD54F")
+                    self.var_info.configure(text="K1 cable idle — plug in any supported radio and turn it ON normally to auto-detect & switch live.")
 
         self.root.after(0, _finish)
 
