@@ -2833,14 +2833,7 @@ class UV5RStandaloneStudio:
 
         vbar = tk.Frame(self.root, bg="#0F141D", pady=8, padx=12)
         vbar.pack(fill=tk.X)
-        tk.Label(vbar, text="◈ UV-5R STUDIO // RF DECK", fg="#00E5FF", bg="#0F141D", font=("Monospace", 11, "bold")).pack(side=tk.LEFT, padx=(0, 12))
-        tk.Label(vbar, text="TARGET:", fg="#8B949E", bg="#0F141D", font=("Monospace", 9, "bold")).pack(side=tk.LEFT)
-        self.var_combo = ttk.Combobox(vbar, values=self.variant_labels, state="readonly", width=21)
-        self.var_combo.current(0)
-        self.var_combo.pack(side=tk.LEFT, padx=8)
-        self.var_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_variant_change())
-        self.var_info = tk.Label(vbar, text="", fg="#B0BEC5", bg="#1A1A24", font=("Sans", 9))
-        self.var_info.pack(side=tk.LEFT, padx=8)
+        tk.Label(vbar, text="◈ UV-5R STUDIO // MULTI-RADIO DECK", fg="#00E5FF", bg="#0F141D", font=("Monospace", 11, "bold")).pack(side=tk.LEFT, padx=(0, 12))
 
         saved_skin = "Dark Slate"
         try:
@@ -2874,6 +2867,28 @@ class UV5RStandaloneStudio:
         self.vbar = vbar
         self.hud_rule = tk.Canvas(self.root, height=3, bg="#0A0C10", highlightthickness=0)
         self.hud_rule.pack(fill=tk.X)
+
+        hero_bar = tk.Frame(self.root, bg="#131C2B", pady=9, padx=14, highlightbackground="#0097A7", highlightthickness=1)
+        hero_bar.pack(fill=tk.X, padx=8, pady=(6, 2))
+        left_hero = tk.Frame(hero_bar, bg="#131C2B")
+        left_hero.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        top_row = tk.Frame(left_hero, bg="#131C2B")
+        top_row.pack(anchor="w")
+        tk.Label(top_row, text="ACTIVE RADIO:", fg="#8B949E", bg="#131C2B", font=("Monospace", 10, "bold")).pack(side=tk.LEFT, padx=(0, 8))
+        self.hero_radio_lbl = tk.Label(top_row, text=self.variant_labels[0], fg="#00E5FF", bg="#131C2B", font=("Sans", 13, "bold"))
+        self.hero_radio_lbl.pack(side=tk.LEFT)
+        self.var_info = tk.Label(left_hero, text="", fg="#CFD8DC", bg="#131C2B", font=("Sans", 9))
+        self.var_info.pack(anchor="w", pady=(2, 0))
+
+        right_hero = tk.Frame(hero_bar, bg="#131C2B")
+        right_hero.pack(side=tk.RIGHT)
+        tk.Label(right_hero, text="SELECT RADIO MODEL:", fg="#FFD54F", bg="#131C2B", font=("Monospace", 9, "bold")).pack(side=tk.LEFT, padx=(0, 6))
+        self.variant_var = tk.StringVar(value=self.variant_labels[0])
+        self.var_combo = ttk.Combobox(right_hero, textvariable=self.variant_var, values=self.variant_labels, state="readonly", width=34, font=("Sans", 10, "bold"))
+        self.var_combo.current(0)
+        self.var_combo.pack(side=tk.LEFT, padx=(0, 8))
+        self.var_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_variant_change())
+        tk.Button(right_hero, text="Auto-Detect Radio", command=self.open_radio_doctor_wizard, bg="#00838F", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT)
 
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
@@ -3063,16 +3078,26 @@ class UV5RStandaloneStudio:
         close_btn.focus_set()
 
     def _on_variant_change(self, initial=False):
-        self.current_variant = self.variant_keys[self.var_combo.current()]
+        idx = self.var_combo.current()
+        if idx < 0 and hasattr(self, "variant_var") and self.variant_var.get() in self.variant_labels:
+            idx = self.variant_labels.index(self.variant_var.get())
+            self.var_combo.current(idx)
+        self.current_variant = self.variant_keys[max(0, idx)]
         cfg = VARIANTS[self.current_variant]
+        if hasattr(self, "hero_radio_lbl"):
+            self.hero_radio_lbl.configure(text=cfg["label"], fg="#00E676" if getattr(self, "radio_verified", False) else "#00E5FF")
         if cfg.get("codeplug_only"):
             self._lock_real_flash()
-            if cfg.get("flash_bin"):
-                self.var_info.configure(text=f"[{self.current_variant}] Direct .BIN Flash + Codeplug ({cfg['max_channels']} ch)")
+            if self.current_variant == "dm32":
+                self.var_info.configure(text="Mode: WaveX Normal PC-Link USB Read/Write (999 Ch) + WaveX 21-Col / CHIRP CSV Bridge  |  Use Tab 03 (Codeplug)")
+                if hasattr(self, "banner"):
+                    self.banner.configure(text="DM-32 / WAVEX READY — Use Tab 03 to Read/Write Channels Directly Over USB or Export WaveX/CHIRP CSV", bg="#006064", fg="#FFF")
+            elif cfg.get("flash_bin"):
+                self.var_info.configure(text=f"Mode: Direct .BIN Firmware Flash + {cfg['max_channels']}-Channel Editor  |  Use Tab 02 (Flash) or Tab 03 (Codeplug)")
                 if hasattr(self, "banner"):
                     self.banner.configure(text=f"DIRECT .BIN FLASHER READY ({cfg['label']}) — Select .BIN Firmware & Run Step 1 Check", bg="#006064", fg="#FFF")
             else:
-                self.var_info.configure(text=f"[{self.current_variant}] Codeplug Mode ({cfg['max_channels']} ch) — Firmware Flash Locked")
+                self.var_info.configure(text=f"Mode: {cfg['max_channels']}-Channel Codeplug & CHIRP CSV Editor (Firmware Flash Locked)  |  Use Tab 03 (Codeplug)")
                 if hasattr(self, "banner"):
                     self.banner.configure(text="FIRMWARE FLASH LOCKED — Codeplug-Only Radio Selected (Use Tab 3)", bg="#424242", fg="#FFF")
                 if hasattr(self, "nb") and hasattr(self, "tab_cp"):
