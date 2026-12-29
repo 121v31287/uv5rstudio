@@ -1495,6 +1495,147 @@ def _cli_entry():
     main()
 
 
+
+# --- Baofeng DM-32 / WaveX Normal-Mode Binary Protocol (115200 baud PC Link) ---
+WAVEX_MODES_MAP = {0: "FM", 1: "DMR", 2: "DN", 3: "P25", 4: "DIG", 5: "DIG", 6: "DV", 7: "DIG", 100: "AM", 101: "AM"}
+WAVEX_MODE_REV = {"FM": (0, 0), "NFM": (0, 0), "DMR": (1, 0), "DN": (2, 0), "YSF": (2, 0), "P25": (3, 0), "DIG": (4, 0), "M17": (4, 0), "NXDN": (5, 0), "DV": (6, 0), "DSTAR": (6, 0), "AM": (0, 1)}
+
+def wavex_cmd(ser, cmd_ch, payload=b"", timeout=1.5, expect_len=None):
+    code = ord(cmd_ch)
+    want = code | 0x80
+    pkt = bytearray([0xAB, 0xCD, code, len(payload) & 0xFF, (len(payload) >> 8) & 0xFF]) + bytearray(payload)
+    pkt.append(sum(pkt[2:]) & 0xFF)
+    for _attempt in range(3):
+        ser.reset_input_buffer()
+        if len(pkt) <= 64:
+            ser.write(pkt)
+            ser.flush()
+        else:
+            for off in range(0, len(pkt), 16):
+                ser.write(pkt[off:off + 16])
+                ser.flush()
+                time.sleep(0.003)
+        deadline = time.time() + timeout
+        buf = bytearray()
+        while time.time() < deadline:
+            chunk = ser.read(max(1, ser.in_waiting or 1))
+            if chunk:
+                buf.extend(chunk)
+                i = 0
+                while i + 6 <= len(buf):
+                    if buf[i] == 0xAB and buf[i + 1] == 0xCD and buf[i + 2] == want:
+                        n = buf[i + 3] | (buf[i + 4] << 8)
+                        if i + 6 + n <= len(buf):
+                            if (sum(buf[i + 2:i + 5 + n]) & 0xFF) == buf[i + 5 + n]:
+                                pay = bytes(buf[i + 5:i + 5 + n])
+                                if expect_len is None or len(pay) == expect_len:
+                                    return pay
+                    i += 1
+    raise RuntimeError(f"WaveX DM-32 command '{cmd_ch}' timed out (check Settings -> Scan & more -> Cable = PC link)")
+
+def wavex_read_sector(ser, sec_idx):
+    out = bytearray(4096)
+    for part in range(4):
+        pay = wavex_cmd(ser, "L", bytes([sec_idx & 0xFF, (sec_idx >> 8) & 0xFF, part]), timeout=2.5, expect_len=1024)
+        out[part * 1024:(part + 1) * 1024] = pay
+    return bytes(out)
+
+def wavex_write_sector(ser, sec_idx, sec_bytes):
+    for part in range(4):
+        chunk = sec_bytes[part * 1024:(part + 1) * 1024]
+        pay = bytes([sec_idx & 0xFF, (sec_idx >> 8) & 0xFF, part]) + chunk
+        res = wavex_cmd(ser, "H", pay, timeout=3.5)
+        if not res or res[0] == 0:
+            raise RuntimeError(f"WaveX DM-32 failed saving sector {sec_idx} part {part}")
+
+def wavex_decode_rec40(r):
+    rx_hz = struct.unpack_from("<I", r, 14)[0]
+    if rx_hz == 0xFFFFFFFF or rx_hz == 0:
+        return None
+    tx_hz = struct.unpack_from("<I", r, 18)[0]
+    if tx_hz == 0xFFFFFFFF or tx_hz < 10000000 or tx_hz > 1000000000:
+        tx_hz = 0
+    name = r[0:14].split(b"\x00")[0].split(b"\xFF")[0].decode("ascii", errors="ignore").strip()
+    f = r[26]
+    ff = (f == 0xFF)
+    dg = r[27]
+    am = 0 if (ff or dg) else ((f >> 2) & 3)
+    mode_code = 100 if am == 1 else (101 if am == 2 else dg)
+    wx_mode = WAVEX_MODES_MAP.get(mode_code, "FM" if (f & 1) else "NFM")
+    if wx_mode == "FM" and not (f & 1):
+        wx_mode = "NFM"
+    wide = bool(f & 1)
+    pwr_idx = 0 if ff else ((f >> 4) & 3)
+    pwr_s = ["Low", "Mid", "High", "High"][pwr_idx]
+    skip_s = "S" if (not ff and (f & 0x40)) else ""
+    rx_tn, tx_tn = struct.unpack_from("<HH", r, 22)
+    cc = r[28] & 0x0F
+    ts = 2 if (r[28] & 0x10) else 1
+    sq = r[29] if r[29] <= 10 else 2
+    tg = struct.unpack_from("<I", r, 30)[0]
+    if tg == 0xFFFFFFFF:
+        tg = 0
+    grp = bool(f & 2)
+    cmt = ""
+    if dg == 1:
+        cmt = f"WaveX DMR CC{cc} TS{ts} TG{tg} {'Group' if grp else 'Private'} SQ{sq}"
+    elif dg == 2:
+        cmt = f"WaveX YSF DG-ID {r[35]:02d} SQ{sq}"
+    elif dg == 3:
+        nac = ((r[35] << 8) | r[36]) & 0xFFF
+        cmt = f"WaveX P25 NAC{nac:03X} SQ{sq}"
+    elif dg == 4:
+        cmt = f"WaveX M17 CAN{r[35] & 0x0F} SQ{sq}"
+    elif dg == 5:
+        cmt = f"WaveX NXDN RAN{r[35] & 0x3F} SQ{sq}"
+    elif dg == 6:
+        cmt = f"WaveX D-STAR SQ{sq}"
+    elif am:
+        cmt = f"WaveX AM SQ{sq}"
+    dup = ""
+    off_mhz = 0.0
+    if tx_hz and tx_hz != rx_hz:
+        diff = (tx_hz - rx_hz) / 1e6
+        dup = "+" if diff > 0 else "-"
+        off_mhz = abs(diff)
+    tone_mode, rtone, ctone, dtcs = "", "88.5", "88.5", "023"
+    if dg == 0 and rx_tn not in (0, 0xFFFF):
+        if rx_tn <= 5000:
+            tone_mode = "TSQL"
+            rtone = ctone = f"{rx_tn / 10.0:.1f}"
+        else:
+            tone_mode = "DTCS"
+            dtcs = f"{rx_tn - 5000:03d}"
+    elif dg == 0 and tx_tn not in (0, 0xFFFF):
+        if tx_tn <= 5000:
+            tone_mode = "Tone"
+            rtone = f"{tx_tn / 10.0:.1f}"
+        else:
+            tone_mode = "DTCS"
+            dtcs = f"{tx_tn - 5000:03d}"
+    return {
+        "Name": name,
+        "Frequency": f"{rx_hz / 1e6:.6f}",
+        "Duplex": dup,
+        "Offset": f"{off_mhz:.6f}",
+        "Tone": tone_mode,
+        "rToneFreq": rtone,
+        "cToneFreq": ctone,
+        "DtcsCode": dtcs,
+        "DtcsPolarity": "NN",
+        "RxDtcsCode": dtcs,
+        "CrossMode": "Tone->Tone",
+        "Mode": wx_mode,
+        "TStep": "5.00",
+        "Skip": skip_s,
+        "Power": pwr_s,
+        "Comment": cmt,
+        "URCALL": "CQCQCQ" if dg == 6 else "",
+        "RPT1CALL": "",
+        "RPT2CALL": "",
+        "DVCODE": "",
+    }
+
 # --- Standalone Unified Theme & Flash Studio GUI ---
 STUDIO_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 BUNDLE_DIR = getattr(sys, "_MEIPASS", STUDIO_DIR)
@@ -6975,6 +7116,136 @@ class UV5RStandaloneStudio:
             try:
                 import serial
                 buf = bytearray(b"\xFF" * CP_SIZE)
+                if VARIANTS[self.current_variant].get("proto") == "dm32":
+                    with serial.serial_for_url(port, 115200, timeout=1.5) as ser:
+                        try:
+                            ser.dtr = True
+                            ser.rts = True
+                        except Exception:
+                            pass
+                        info_pay = wavex_cmd(ser, "I", b"", timeout=1.5)
+                        wx_name = info_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
+                        if not wx_name.startswith("WAVEX DM-32"):
+                            raise RuntimeError(f"Expected WAVEX DM-32 in Normal Mode (PC link), got {wx_name!r}")
+                        self.root.after(0, self._cp_append, f"Connected to {wx_name} (115200 baud PC link)!")
+                        wxc_img = bytearray(b"\xFF" * (48 * 4096))
+                        sec0 = wavex_read_sector(ser, 0)
+                        wxc_img[0:4096] = sec0
+                        if sec0[0:4] != b"WXC1":
+                            raise RuntimeError("No WXC1 zones/channels found on DM-32 (channel area is empty).")
+                        nz = min(struct.unpack_from("<H", sec0, 4)[0], 128)
+                        mx = 0
+                        for zn in range(nz):
+                            first, cnt = struct.unpack_from("<HH", sec0, 16 + 24 * zn + 16)
+                            if first < 4096 and first + cnt <= 4096:
+                                mx = max(mx, first + cnt)
+                        self.root.after(0, self._cp_append, f"Found {nz} zones ({mx} zone member entries). Reading channel records...")
+                        wxc_img[4096:8192] = wavex_read_sector(ser, 1)
+                        if mx > 2048:
+                            wxc_img[8192:12288] = wavex_read_sector(ser, 2)
+                        rec_indices = []
+                        seen_rec = set()
+                        for i in range(min(mx, 4096)):
+                            r_idx = struct.unpack_from("<H", wxc_img, 4096 + 2 * i)[0]
+                            if r_idx < 4000 and r_idx not in seen_rec:
+                                seen_rec.add(r_idx)
+                                rec_indices.append(r_idx)
+                        need_secs = set()
+                        for r_idx in rec_indices:
+                            need_secs.add(3 + (r_idx * 40) // 4096)
+                            need_secs.add(3 + (r_idx * 40 + 39) // 4096)
+                        for s_idx in sorted(need_secs):
+                            if 3 <= s_idx < 48:
+                                wxc_img[s_idx * 4096:(s_idx + 1) * 4096] = wavex_read_sector(ser, s_idx)
+                        self.dm32_wxc1_raw = bytes(wxc_img)
+                        self.dm32_rec_map = {}
+                        self.wavex_meta = {}
+                        loaded_cnt = 0
+                        for loc_idx, r_idx in enumerate(rec_indices[:999], 1):
+                            raw40 = wxc_img[12288 + r_idx * 40:12288 + (r_idx + 1) * 40]
+                            row_d = wavex_decode_rec40(raw40)
+                            if not row_d:
+                                continue
+                            self.dm32_rec_map[loc_idx] = r_idx
+                            self.wavex_meta[loc_idx] = {
+                                "Mode": row_d["Mode"],
+                                "RxDtcsCode": row_d["RxDtcsCode"],
+                                "CrossMode": row_d["CrossMode"],
+                                "TStep": row_d["TStep"],
+                                "Comment": row_d["Comment"],
+                                "URCALL": row_d["URCALL"],
+                                "RPT1CALL": row_d["RPT1CALL"],
+                                "RPT2CALL": row_d["RPT2CALL"],
+                                "DVCODE": row_d["DVCODE"],
+                            }
+                            row_clean = dict(row_d)
+                            if row_clean["Mode"] in ("DMR", "DN", "P25", "DIG", "DV"):
+                                row_clean["Mode"] = "NFM"
+                            elif row_clean["Mode"] == "AM":
+                                row_clean["Mode"] = "FM"
+                            buf[(loc_idx - 1) * 32:loc_idx * 32] = encode_chirp_csv_row(row_clean)
+                            loaded_cnt += 1
+                    self.cp_sparse = buf
+                    self.cp_has_zones = False
+                    self.root.after(0, self._refresh_channel_table)
+                    self.root.after(0, self._cp_append, f"[SUCCESS] Downloaded {loaded_cnt} WaveX DM-32 channels across {nz} zones into Tab 03!")
+                    self.root.after(0, lambda: self.cp_banner.configure(text=f"WAVEX DM-32 DOWNLOADED ({loaded_cnt} CH) — Edit Below or Export WaveX/CHIRP CSV!", bg="#2E7D32", fg="#FFF"))
+                    return
+                if VARIANTS[self.current_variant].get("proto") == "dm32":
+                    base_img = getattr(self, "dm32_wxc1_raw", None)
+                    rec_map = getattr(self, "dm32_rec_map", {})
+                    if not base_img or base_img[0:4] != b"WXC1" or not rec_map:
+                        raise RuntimeError("Click 'Download From Radio' on your DM-32 first so WaveX zones & RX groups are preserved.")
+                    wxc_img = bytearray(base_img)
+                    wavex_meta = getattr(self, "wavex_meta", {})
+                    dirty_secs = set()
+                    updated = 0
+                    for loc, r_idx in rec_map.items():
+                        row = decode_channel_record(loc, sparse[(loc - 1) * 32:loc * 32])
+                        if not row["Frequency"]:
+                            continue
+                        off = 12288 + r_idx * 40
+                        rec40 = bytearray(wxc_img[off:off + 40])
+                        nm_b = row["Name"].encode("ascii", errors="ignore")[:13]
+                        rec40[0:14] = nm_b.ljust(14, b"\x00")
+                        rx_hz = int(round(float(row["Frequency"]) * 1e6))
+                        off_hz = int(round(float(row["Offset"] or 0) * 1e6))
+                        tx_hz = rx_hz + off_hz if row["Duplex"] == "+" else (rx_hz - off_hz if row["Duplex"] == "-" else rx_hz)
+                        struct.pack_into("<II", rec40, 14, rx_hz, tx_hz)
+                        meta = wavex_meta.get(loc, {})
+                        m_str = (meta.get("Mode") or row["Mode"] or "FM").upper()
+                        dg_val, am_val = WAVEX_MODE_REV.get(m_str, (0, 0))
+                        wide_bit = 0 if m_str == "NFM" else 1
+                        pwr_bits = 0 if row["Power"] == "Low" else (1 if row["Power"] == "Mid" else 2)
+                        skip_bit = 0x40 if row["Skip"] == "S" else 0
+                        grp_bit = rec40[26] & 0x02
+                        x_f26 = rec40[26] & 0x80
+                        rec40[26] = wide_bit | grp_bit | (am_val << 2) | (pwr_bits << 4) | skip_bit | x_f26
+                        rec40[27] = 0 if am_val else dg_val
+                        wxc_img[off:off + 40] = rec40
+                        dirty_secs.add(3 + (r_idx * 40) // 4096)
+                        dirty_secs.add(3 + (r_idx * 40 + 39) // 4096)
+                        updated += 1
+                    with serial.serial_for_url(port, 115200, timeout=2.0) as ser:
+                        try:
+                            ser.dtr = True
+                            ser.rts = True
+                        except Exception:
+                            pass
+                        info_pay = wavex_cmd(ser, "I", b"", timeout=1.5)
+                        wx_name = info_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
+                        self.root.after(0, self._cp_append, f"Connected to {wx_name}. Writing {updated} updated channels...")
+                        y_res = wavex_cmd(ser, "Y", b"", timeout=4.0)
+                        if not y_res or y_res[0] == 0:
+                            raise RuntimeError("WaveX DM-32 refused zone clear ('Y') before write.")
+                        for s_idx in sorted(s for s in dirty_secs if 1 <= s < 48):
+                            wavex_write_sector(ser, s_idx, wxc_img[s_idx * 4096:(s_idx + 1) * 4096])
+                            self.root.after(0, self._cp_append, f"Wrote sector {s_idx}...")
+                        wavex_write_sector(ser, 0, wxc_img[0:4096])
+                    self.dm32_wxc1_raw = bytes(wxc_img)
+                    self.root.after(0, self._cp_append, f"[SUCCESS] Wrote {updated} channels back to WAVEX DM-32 over USB!")
+                    self.root.after(0, lambda: self.cp_banner.configure(text="WAVEX DM-32 WRITE COMPLETE!", bg="#2E7D32", fg="#FFF"))
+                    return
                 if VARIANTS[self.current_variant].get("proto") == "uv5r_classic":
                     with serial.serial_for_url(port, 9600, timeout=1.5) as ser:
                         ident = uv5r_classic_handshake(ser)
