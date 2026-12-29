@@ -4492,7 +4492,7 @@ class UV5RStandaloneStudio:
                     diag_detail = (
                         f"Port={chosen} | Err={probe_err or 'None'} | "
                         f"WX_RX={wx_hdr[:12].hex(' ') if 'wx_hdr' in locals() and wx_hdr else 'empty'} | "
-                        f"CLI_RX={raw[:24]!r if 'raw' in locals() and raw else 'empty'}"
+                        f"CLI_RX={repr(raw[:24]) if 'raw' in locals() and raw else 'empty'}"
                     )
                     def _no_radio():
                         _set_step(3, "[FAIL]", "#FF5252", f"No response on {chosen}")
