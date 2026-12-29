@@ -4489,9 +4489,15 @@ class UV5RStandaloneStudio:
                         _log_adv("For Tab 03 Codeplug, App Manager, or Live Waterfall, power-cycle the radio ON normally without holding keys."),
                     ))
                 else:
+                    diag_detail = (
+                        f"Port={chosen} | Err={probe_err or 'None'} | "
+                        f"WX_RX={wx_hdr[:12].hex(' ') if 'wx_hdr' in locals() and wx_hdr else 'empty'} | "
+                        f"CLI_RX={raw[:24]!r if 'raw' in locals() and raw else 'empty'}"
+                    )
                     def _no_radio():
-                        _set_step(3, "[FAIL]", "#FF5252", "No response from radio on K1 cable")
-                        _set_step(4, "[WARN]", "#FFD54F", "Check physical connection first")
+                        _set_step(3, "[FAIL]", "#FF5252", f"No response on {chosen}")
+                        _set_step(4, "[WARN]", "#FFD54F", "Check connection & diagnostic trace below")
+                        _log_adv(f"DIAGNOSTIC TRACE: {diag_detail}")
                         _log_adv("RADIO DID NOT RESPOND:")
                         _log_adv("1. Push the 2-pin K1 plug FIRMLY into the side of the radio until it seats completely (a loose plug is the #1 cause).")
                         _log_adv("2. Turn the radio ON normally (make sure the volume knob is clicked on and battery is charged).")
