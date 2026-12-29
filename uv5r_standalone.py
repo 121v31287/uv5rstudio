@@ -4046,6 +4046,157 @@ class UV5RStandaloneStudio:
             tk.Button(r2, text=k, command=lambda key=k: run_mon(f"key {key} 120")).pack(side=tk.LEFT, padx=2)
         tk.Button(body, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy())).pack(anchor="e", pady=(6, 0))
         dlg.update_idletasks(); dlg.deiconify(); dlg.grab_set(); run_mon("state")
+    def _start_usb_hotplug_watcher(self):
+        """Background USB serial watcher: detects unplug/replug live and auto-identifies the new radio."""
+        self._last_usb_ports = None
+        self._hotplug_probing = False
+
+        def _poll():
+            try:
+                if not self.root.winfo_exists():
+                    return
+            except Exception:
+                return
+            if not self.is_running and not self._hotplug_probing:
+                try:
+                    import serial.tools.list_ports
+                    cur_ports = tuple(sorted(
+                        p.device for p in serial.tools.list_ports.comports()
+                        if p.device and not p.device.startswith("/dev/ttyS")
+                    ))
+                except Exception:
+                    cur_ports = ()
+
+                if self._last_usb_ports is None:
+                    self._last_usb_ports = cur_ports
+                elif cur_ports != self._last_usb_ports:
+                    prev_ports = self._last_usb_ports
+                    self._last_usb_ports = cur_ports
+                    if hasattr(self, "refresh_ports"):
+                        try:
+                            self.refresh_ports()
+                        except Exception:
+                            pass
+                    if not cur_ports:
+                        # Radio unplugged: clear stale buffers immediately
+                        self.radio_verified = False
+                        self.verified_fw = None
+                        self.dm32_wxc1_raw = None
+                        self.dm32_rec_map = {}
+                        self.wavex_meta = {}
+                        self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)
+                        if hasattr(self, "_refresh_channel_table"):
+                            try:
+                                self._refresh_channel_table()
+                            except Exception:
+                                pass
+                        if hasattr(self, "doctor_btn"):
+                            self.doctor_btn.configure(text="Radio Doctor [UNPLUGGED]", bg="#616161")
+                        if hasattr(self, "hero_radio_lbl"):
+                            self.hero_radio_lbl.configure(text="No Radio Connected (USB Unplugged)", fg="#FF8A80")
+                        self.var_info.configure(text="USB cable unplugged — plug in any supported radio and turn it ON to auto-detect live...")
+                    else:
+                        # New USB serial device plugged in: clear old radio state and auto-probe silently
+                        self.radio_verified = False
+                        self.verified_fw = None
+                        self.dm32_wxc1_raw = None
+                        self.dm32_rec_map = {}
+                        self.wavex_meta = {}
+                        self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)
+                        if hasattr(self, "_refresh_channel_table"):
+                            try:
+                                self._refresh_channel_table()
+                            except Exception:
+                                pass
+                        new_dev = next((d for d in cur_ports if d not in prev_ports), cur_ports[0])
+                        if hasattr(self, "port_var"):
+                            self.port_var.set(new_dev)
+                        if hasattr(self, "doctor_btn"):
+                            self.doctor_btn.configure(text="Detecting Radio...", bg="#E65100")
+                        if hasattr(self, "hero_radio_lbl"):
+                            self.hero_radio_lbl.configure(text=f"Scanning {new_dev}...", fg="#FFD54F")
+                        self.var_info.configure(text=f"New USB cable detected on {new_dev} — identifying radio & firmware automatically...")
+                        self._hotplug_probing = True
+                        threading.Thread(target=self._silent_hotplug_probe, args=(new_dev,), daemon=True).start()
+
+            self.root.after(1200, _poll)
+
+        self.root.after(1500, _poll)
+
+    def _silent_hotplug_probe(self, dev):
+        time.sleep(0.45)
+        det_var = None
+        det_label = None
+        try:
+            import serial
+            with serial.serial_for_url(dev, 115200, timeout=0.35) as ser:
+                try:
+                    ser.dtr = True
+                    ser.rts = True
+                except Exception:
+                    pass
+                ser.reset_input_buffer()
+                ser.write(b"!up info\r\n")
+                ser.flush()
+                raw = ser.read(512).decode("latin1", errors="ignore")
+                if "@sys " in raw:
+                    sys_l = next((ln.strip() for ln in raw.splitlines() if ln.strip().startswith("@sys ")), "")
+                    det_var = "nrfb05" if "kind=02" in sys_l else ("nrf" if "kind=01" in sys_l else "nrfb05")
+                    det_label = f"{VARIANTS[det_var]['label']} ({sys_l[:36]})"
+                else:
+                    ser.reset_input_buffer()
+                    ser.write(b"\xAB\xCD\x49\x00\x00\x49")
+                    ser.flush()
+                    wx_hdr = ser.read(48)
+                    idx_ab = wx_hdr.find(b"\xAB\xCD\xC9")
+                    if idx_ab != -1 and len(wx_hdr) >= idx_ab + 10:
+                        wx_len = wx_hdr[idx_ab + 3] | (wx_hdr[idx_ab + 4] << 8)
+                        if len(wx_hdr) < idx_ab + 6 + wx_len:
+                            wx_hdr += ser.read((idx_ab + 6 + wx_len) - len(wx_hdr))
+                        wx_pay = wx_hdr[idx_ab + 5:idx_ab + 5 + wx_len]
+                        wx_name = wx_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
+                        if wx_name.startswith("WAVEX DM-32"):
+                            det_var = "dm32"
+                            det_label = f"{VARIANTS['dm32']['label']} ({wx_name})"
+                if not det_var:
+                    ser.reset_input_buffer()
+                    ser.write(b"PROGRAMCOLORPROU")
+                    ser.flush()
+                    if ser.read(1) == b"\x06":
+                        ser.write(b"R\x00\x00\x10")
+                        ser.flush()
+                        hdr16 = ser.read(20)
+                        if not hdr16:
+                            det_var = "dm32"
+                            det_label = f"{VARIANTS['dm32']['label']} (Update Bootloader)"
+                        else:
+                            ser.write(b"E")
+                            det_var = self.current_variant if self.current_variant != "dm32" else "nrfb05"
+                            det_label = f"{VARIANTS[det_var]['label']} (Stock / Programming Mode)"
+        except Exception:
+            pass
+
+        def _finish():
+            self._hotplug_probing = False
+            if det_var and det_var in VARIANTS:
+                self.radio_verified = True
+                if hasattr(self, "doctor_btn"):
+                    self.doctor_btn.configure(text="Radio Doctor [VERIFIED]", bg="#2E7D32")
+                if hasattr(self, "variant_var"):
+                    self.variant_var.set(VARIANTS[det_var]["label"])
+                if hasattr(self, "_on_variant_change"):
+                    self._on_variant_change()
+                if hasattr(self, "hero_radio_lbl") and det_label:
+                    self.hero_radio_lbl.configure(text=det_label, fg="#00E676")
+            else:
+                if hasattr(self, "doctor_btn"):
+                    self.doctor_btn.configure(text="Radio Doctor [CLICK TO VERIFY]", bg="#E65100")
+                if hasattr(self, "hero_radio_lbl"):
+                    self.hero_radio_lbl.configure(text=f"USB Connected ({dev}) — Turn Radio ON & Click Auto-Detect", fg="#FFD54F")
+                self.var_info.configure(text="Cable detected, but radio didn't answer yet — turn radio ON normally (or set DM-32 Cable = PC link) and click Auto-Detect.")
+
+        self.root.after(0, _finish)
+
     def hot_swap_radio(self):
         """Safely reset cached radio buffers, refresh USB ports, and run Radio Doctor for a newly plugged radio."""
         if self.is_running:
@@ -9268,6 +9419,7 @@ if __name__ == "__main__":
             sys.exit(0)
         root.deiconify()
         app = UV5RStandaloneStudio(root)
+        app._start_usb_hotplug_watcher()
         root.after(180, lambda: app.open_radio_doctor_wizard(startup_gate=True))
         root.mainloop()
 
