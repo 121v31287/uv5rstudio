@@ -4149,10 +4149,17 @@ class UV5RStandaloneStudio:
                     det_var = "nrfb05" if "kind=02" in sys_l else ("nrf" if "kind=01" in sys_l else "nrfb05")
                     det_label = f"{VARIANTS[det_var]['label']} ({sys_l[:36]})"
                 else:
+                    time.sleep(0.06)
                     ser.reset_input_buffer()
                     ser.write(b"\xAB\xCD\x49\x00\x00\x49")
                     ser.flush()
                     wx_hdr = ser.read(48)
+                    if b"\xAB\xCD\xC9" not in wx_hdr:
+                        time.sleep(0.08)
+                        ser.reset_input_buffer()
+                        ser.write(b"\xAB\xCD\x49\x00\x00\x49")
+                        ser.flush()
+                        wx_hdr = ser.read(48)
                     idx_ab = wx_hdr.find(b"\xAB\xCD\xC9")
                     if idx_ab != -1 and len(wx_hdr) >= idx_ab + 10:
                         wx_len = wx_hdr[idx_ab + 3] | (wx_hdr[idx_ab + 4] << 8)
