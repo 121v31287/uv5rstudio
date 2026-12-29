@@ -7347,8 +7347,52 @@ class UV5RStandaloneStudio:
         messagebox.showinfo("CSV Export Complete", f"Exported {count} channels ({fmt_lbl}) to {os.path.basename(p)}.")
 
     def import_chirp_csv(self):
-        csv_p = filedialog.askopenfilename(initialdir=STUDIO_DIR, title="Select CHIRP or WaveX CSV File", filetypes=[("CHIRP / WaveX CSV", "*.csv"), ("All Files", "*.*")])
+        csv_p = filedialog.askopenfilename(
+            initialdir=STUDIO_DIR,
+            title="Select CHIRP CSV, WaveX CSV, or Ferrite Codeplug",
+            filetypes=[("Supported Codeplugs", "*.csv *.ferrite-codeplug *.zip"), ("CHIRP / WaveX CSV", "*.csv"), ("Ferrite Codeplug", "*.ferrite-codeplug *.zip"), ("All Files", "*.*")]
+        )
         if not csv_p:
+            return
+        if csv_p.lower().endswith((".ferrite-codeplug", ".zip")):
+            import zipfile
+            try:
+                with zipfile.ZipFile(csv_p, "r") as zf:
+                    ch_list = json.loads(zf.read("channels.json").decode("utf-8"))
+                count = 0
+                for ch in ch_list:
+                    loc = int(ch.get("number", 0))
+                    if 1 <= loc <= 999:
+                        rx_hz = int(ch.get("rx_hz") or ch.get("rx") or 0)
+                        tx_hz = int(ch.get("tx_hz") or ch.get("tx") or rx_hz)
+                        if not rx_hz:
+                            continue
+                        diff = (tx_hz - rx_hz) / 1e6 if tx_hz else 0.0
+                        dup = "+" if diff > 0.0001 else ("-" if diff < -0.0001 else "")
+                        m_raw = str(ch.get("mode", "FM")).upper()
+                        mode_s = "NFM" if "N" in m_raw else ("AM" if "AM" in m_raw else "FM")
+                        pwr_raw = str(ch.get("power", "High")).lower()
+                        pwr_s = "Low" if "low" in pwr_raw else ("Mid" if "mid" in pwr_raw else "High")
+                        row_d = {
+                            "Location": str(loc),
+                            "Name": str(ch.get("name", ""))[:12],
+                            "Frequency": f"{rx_hz / 1e6:.6f}",
+                            "Duplex": dup,
+                            "Offset": f"{abs(diff):.6f}" if dup else "0.000000",
+                            "Tone": "", "rToneFreq": "88.5", "cToneFreq": "88.5",
+                            "DtcsCode": "023", "DtcsPolarity": "NN",
+                            "Mode": mode_s, "Power": pwr_s,
+                            "Skip": "S" if ch.get("skip") else "",
+                        }
+                        rec = encode_chirp_csv_row(row_d)
+                        self.cp_sparse[(loc - 1) * 32:loc * 32] = rec
+                        if rec != b"\xFF" * 32:
+                            count += 1
+                self._refresh_channel_table()
+                self._cp_append(f"[SUCCESS] Imported {count} channels from Ferrite codeplug {os.path.basename(csv_p)}.")
+                messagebox.showinfo("Ferrite Codeplug Imported", f"Loaded {count} channels from {os.path.basename(csv_p)} into Tab 03!")
+            except Exception as e:
+                messagebox.showerror("Ferrite Import Error", str(e))
             return
         if not hasattr(self, "wavex_meta"):
             self.wavex_meta = {}
