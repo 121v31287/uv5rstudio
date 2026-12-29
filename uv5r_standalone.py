@@ -4396,10 +4396,15 @@ class UV5RStandaloneStudio:
                 try:
                     with serial.serial_for_url(chosen, 115200, timeout=0.45) as ser:
                       for _pass in range(2):
+                        try:
+                            ser.dtr = (_pass == 1)
+                            ser.rts = (_pass == 1)
+                        except Exception:
+                            pass
                         if _pass == 1:
-                            time.sleep(0.9)
+                            time.sleep(0.75)
                         else:
-                            time.sleep(0.08)
+                            time.sleep(0.10)
                         ser.reset_input_buffer()
                         # 1. WaveX DM-32 binary Info query ('I' = 0x49) on clean line
                         ser.write(b"\xAB\xCD\x49\x00\x00\x49")
