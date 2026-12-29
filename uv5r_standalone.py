@@ -2888,7 +2888,8 @@ class UV5RStandaloneStudio:
         self.var_combo.current(0)
         self.var_combo.pack(side=tk.LEFT, padx=(0, 8))
         self.var_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_variant_change())
-        tk.Button(right_hero, text="Auto-Detect Radio", command=self.open_radio_doctor_wizard, bg="#00838F", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT)
+        tk.Button(right_hero, text="Auto-Detect Radio", command=self.open_radio_doctor_wizard, bg="#00838F", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(right_hero, text="Hot-Swap Radio", command=self.hot_swap_radio, bg="#4527A0", fg="#FFFFFF", font=("Sans", 9, "bold"), padx=10, pady=4).pack(side=tk.LEFT)
 
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
@@ -4045,6 +4046,35 @@ class UV5RStandaloneStudio:
             tk.Button(r2, text=k, command=lambda key=k: run_mon(f"key {key} 120")).pack(side=tk.LEFT, padx=2)
         tk.Button(body, text="Close", command=lambda: (dlg.grab_release(), dlg.destroy())).pack(anchor="e", pady=(6, 0))
         dlg.update_idletasks(); dlg.deiconify(); dlg.grab_set(); run_mon("state")
+    def hot_swap_radio(self):
+        """Safely reset cached radio buffers, refresh USB ports, and run Radio Doctor for a newly plugged radio."""
+        if self.is_running:
+            messagebox.showwarning("Busy", "Wait for the current radio transfer to finish before hot-swapping.")
+            return
+        self.radio_verified = False
+        self.verified_fw = None
+        self.dm32_wxc1_raw = None
+        self.dm32_rec_map = {}
+        self.wavex_meta = {}
+        self.cp_sparse = bytearray(b"\xFF" * CP_SIZE)
+        self.cp_has_zones = False
+        if hasattr(self, "_refresh_channel_table"):
+            try:
+                self._refresh_channel_table()
+            except Exception:
+                pass
+        if hasattr(self, "refresh_ports"):
+            try:
+                self.refresh_ports()
+            except Exception:
+                pass
+        if hasattr(self, "doctor_btn"):
+            self.doctor_btn.configure(text="Radio Doctor [HOT-SWAP]", bg="#E65100")
+        if hasattr(self, "hero_radio_lbl"):
+            self.hero_radio_lbl.configure(fg="#FFD54F")
+        self.var_info.configure(text="Hot-Swap active: Plug in your next radio on the K1/USB cable and click 'Run Check Again'...")
+        self.open_radio_doctor_wizard(startup_gate=False)
+
     def open_radio_doctor_wizard(self, startup_gate=False):
         """Mandatory Startup & 1-Click Preflight Wizard to verify hardware & firmware before flashing/writing."""
         pal = APP_SKINS.get(self.ui_skin_var.get(), APP_SKINS["Dark Slate"])
