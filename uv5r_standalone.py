@@ -4413,18 +4413,15 @@ class UV5RStandaloneStudio:
                         except Exception:
                             pass
                         time.sleep(0.08)
-                        # 1. Exact wavex_cmd('I') handshake used by Tab 03 Download From Radio
-                        try:
-                            info_pay = wavex_cmd(ser, "I", b"", timeout=1.2)
-                            wx_hdr = info_pay
-                            wx_name = info_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
-                            if wx_name.startswith("WAVEX DM-32"):
-                                detected_fw = "dm32_wavex"
-                                detected_var = "dm32"
-                                sys_summary = wx_name
-                        except Exception as _wxe:
-                            probe_err = str(_wxe)
-                        # 2. Open-UV5R-Mini ASCII CLI (!up info)
+                        # 1. Clean ASCII CLI check FIRST (Radtel RT-950 Pro Ferrite 'INFO' & Open-UV5R-Mini '!up info')
+                        ser.reset_input_buffer()
+                        ser.write(b"INFO\r\n")
+                        ser.flush()
+                        raw_info = ser.read(256).decode("latin1", errors="ignore")
+                        if "FERRITE" in raw_info.upper():
+                            detected_fw = "rt950_ferrite"
+                            detected_var = "rt950"
+                            sys_summary = next((ln.strip() for ln in raw_info.splitlines() if "FERRITE" in ln.upper()), "Radtel RT-950 Pro (Ferrite)")
                         if not detected_fw:
                             ser.reset_input_buffer()
                             ser.write(b"!up info\r\n")
@@ -4437,19 +4434,18 @@ class UV5RStandaloneStudio:
                                     detected_var = "nrfb05"
                                 elif "kind=01" in sys_summary:
                                     detected_var = "nrf"
-                            elif "FERRITE" in raw.upper():
-                                detected_fw = "rt950_ferrite"
-                                detected_var = "rt950"
-                                sys_summary = next((ln.strip() for ln in raw.splitlines() if "FERRITE" in ln.upper()), "Radtel RT-950 Pro (Ferrite)")
-                            if not detected_fw:
-                                ser.reset_input_buffer()
-                                ser.write(b"INFO\r\n")
-                                ser.flush()
-                                raw_info = ser.read(256).decode("latin1", errors="ignore")
-                                if "FERRITE" in raw_info.upper():
-                                    detected_fw = "rt950_ferrite"
-                                    detected_var = "rt950"
-                                    sys_summary = next((ln.strip() for ln in raw_info.splitlines() if "FERRITE" in ln.upper()), "Radtel RT-950 Pro (Ferrite)")
+                        # 2. WaveX DM-32 binary Info query ('I' = 0x49)
+                        if not detected_fw:
+                            try:
+                                info_pay = wavex_cmd(ser, "I", b"", timeout=1.0)
+                                wx_hdr = info_pay
+                                wx_name = info_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
+                                if wx_name.startswith("WAVEX DM-32"):
+                                    detected_fw = "dm32_wavex"
+                                    detected_var = "dm32"
+                                    sys_summary = wx_name
+                            except Exception as _wxe:
+                                probe_err = str(_wxe)
                         # 3. Stock / Programming / DM-32 Update Bootloader (PROGRAMCOLORPROU)
                         if not detected_fw:
                             ser.reset_input_buffer()
