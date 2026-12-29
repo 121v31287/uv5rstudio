@@ -4146,7 +4146,7 @@ class UV5RStandaloneStudio:
                         _log_adv("1. Push the 2-pin K1 plug FIRMLY into the side of the radio until it seats completely (a loose plug is the #1 cause).")
                         _log_adv("2. Turn the radio ON normally (make sure the volume knob is clicked on and battery is charged).")
                         _log_adv("3. Unplug any USB-C charging cable from the radio battery while using the K1 data cable.")
-                        _log_adv("4. DM-32 / WaveX users: Enable Serial / PC / CPS in MENU -> Settings -> Serial/Data Port.")
+                        _log_adv("4. DM-32 / WaveX users: On the radio, set Settings -> Scan & more -> Cable = PC link (keep radio ON normally).")
                     dlg.after(0, _no_radio)
                     return
 
@@ -4154,10 +4154,10 @@ class UV5RStandaloneStudio:
                 def _step4():
                     if detected_var and detected_var in VARIANTS:
                         target_lbl = VARIANTS[detected_var]["label"]
-                        if hasattr(self, "target_var"):
-                            self.target_var.set(target_lbl)
-                        if hasattr(self, "on_target_changed"):
-                            self.on_target_changed()
+                        if hasattr(self, "variant_var"):
+                            self.variant_var.set(target_lbl)
+                        if hasattr(self, "_on_variant_change"):
+                            self._on_variant_change()
                     vinfo = VARIANTS.get(self.current_variant, {})
                     st_ok = os.path.isfile(os.path.join(STUDIO_DIR, vinfo.get("stock_file", ""))) if vinfo.get("stock_file") else True
                     if st_ok:
