@@ -4052,6 +4052,18 @@ class UV5RStandaloneStudio:
                             ser.flush()
                             if ser.read(1) == b"\x06":
                                 detected_fw = "stock_or_prog"
+                                try:
+                                    ser.write(b"\x02")
+                                    ser.flush()
+                                    ident_raw = ser.read(32)
+                                    ident_txt = ident_raw.decode("latin1", errors="ignore").strip()
+                                    if ident_txt:
+                                        sys_summary = ident_txt
+                                    if any(k in ident_txt.upper() for k in ("DM32", "DM-32", "DMR", "WAVEX")):
+                                        detected_fw = "dm32"
+                                        detected_var = "dm32"
+                                except Exception:
+                                    pass
                                 ser.write(b"E")
                             else:
                                 ser.reset_input_buffer()
