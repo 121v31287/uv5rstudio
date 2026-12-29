@@ -4386,24 +4386,19 @@ class UV5RStandaloneStudio:
                 wx_hdr = b""
                 raw = ""
                 try:
-                    with serial.serial_for_url(chosen, 115200, timeout=0.45) as ser:
+                    with serial.serial_for_url(chosen, 115200, timeout=1.0) as ser:
+                        time.sleep(0.05)
+                        # 1. Exact wavex_cmd('I') handshake used by Tab 03 Download From Radio
                         try:
-                            ser.dtr = True
-                            ser.rts = True
-                        except Exception:
-                            pass
-                        time.sleep(0.15)
-                        # 1. Exact wavex_cmd('I') that Tab 03 uses
-                        try:
-                            info_pay = wavex_cmd(ser, "I", b"", timeout=0.65)
+                            info_pay = wavex_cmd(ser, "I", b"", timeout=1.2)
                             wx_hdr = info_pay
                             wx_name = info_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
                             if wx_name.startswith("WAVEX DM-32"):
                                 detected_fw = "dm32_wavex"
                                 detected_var = "dm32"
                                 sys_summary = wx_name
-                        except Exception:
-                            pass
+                        except Exception as _wxe:
+                            probe_err = str(_wxe)
                         # 2. Open-UV5R-Mini ASCII CLI (!up info)
                         if not detected_fw:
                             ser.reset_input_buffer()
