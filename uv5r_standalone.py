@@ -4134,22 +4134,31 @@ class UV5RStandaloneStudio:
         det_label = None
         try:
             import serial
-            with serial.serial_for_url(dev, 115200, timeout=0.14) as ser:
-                # 1. Fast WaveX DM-32 normal-mode check (6 bytes, 140ms max)
-                ser.reset_input_buffer()
-                ser.write(b"\xAB\xCD\x49\x00\x00\x49")
-                ser.flush()
-                wx_hdr = ser.read(48)
-                idx_ab = wx_hdr.find(b"\xAB\xCD\xC9")
-                if idx_ab != -1 and len(wx_hdr) >= idx_ab + 10:
-                    wx_len = wx_hdr[idx_ab + 3] | (wx_hdr[idx_ab + 4] << 8)
-                    if len(wx_hdr) < idx_ab + 6 + wx_len:
-                        wx_hdr += ser.read((idx_ab + 6 + wx_len) - len(wx_hdr))
-                    wx_pay = wx_hdr[idx_ab + 5:idx_ab + 5 + wx_len]
-                    wx_name = wx_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
-                    if wx_name.startswith("WAVEX DM-32"):
-                        det_var = "dm32"
-                        det_label = f"{VARIANTS['dm32']['label']} ({wx_name})"
+            with serial.serial_for_url(dev, 115200, timeout=0.18) as ser:
+                try:
+                    ser.dtr = True
+                    ser.rts = True
+                except Exception:
+                    pass
+                time.sleep(0.10)
+                # 1. Exact wavex_cmd('I') check (single fast attempt)
+                try:
+                    ser.reset_input_buffer()
+                    ser.write(b"\xAB\xCD\x49\x00\x00\x49")
+                    ser.flush()
+                    wx_hdr = ser.read(48)
+                    idx_ab = wx_hdr.find(b"\xAB\xCD\xC9")
+                    if idx_ab != -1 and len(wx_hdr) >= idx_ab + 10:
+                        wx_len = wx_hdr[idx_ab + 3] | (wx_hdr[idx_ab + 4] << 8)
+                        if len(wx_hdr) < idx_ab + 6 + wx_len:
+                            wx_hdr += ser.read((idx_ab + 6 + wx_len) - len(wx_hdr))
+                        wx_pay = wx_hdr[idx_ab + 5:idx_ab + 5 + wx_len]
+                        wx_name = wx_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
+                        if wx_name.startswith("WAVEX DM-32"):
+                            det_var = "dm32"
+                            det_label = f"{VARIANTS['dm32']['label']} ({wx_name})"
+                except Exception:
+                    pass
                 # 2. Fast Open-UV5R-Mini normal-mode check (!up info, 140ms max — never enters CPS mode)
                 if not det_var:
                     ser.reset_input_buffer()
@@ -4369,39 +4378,32 @@ class UV5RStandaloneStudio:
                     dlg.after(0, _lock_fail)
                     return
 
-                # Step 3: Probe radio firmware (2 passes so a radio just powered ON finishes booting)
+                # Step 3: Probe radio firmware with DTR=True/RTS=True (keeps K1 optocoupler powered) + exact wavex_cmd('I')
                 detected_fw = None
                 detected_var = None
                 sys_summary = ""
                 probe_err = ""
+                wx_hdr = b""
+                raw = ""
                 try:
                     with serial.serial_for_url(chosen, 115200, timeout=0.45) as ser:
-                      for _pass in range(2):
                         try:
-                            ser.dtr = (_pass == 1)
-                            ser.rts = (_pass == 1)
+                            ser.dtr = True
+                            ser.rts = True
                         except Exception:
                             pass
-                        if _pass == 1:
-                            time.sleep(0.75)
-                        else:
-                            time.sleep(0.10)
-                        ser.reset_input_buffer()
-                        # 1. WaveX DM-32 binary Info query ('I' = 0x49) on clean line
-                        ser.write(b"\xAB\xCD\x49\x00\x00\x49")
-                        ser.flush()
-                        wx_hdr = ser.read(48)
-                        idx_ab = wx_hdr.find(b"\xAB\xCD\xC9")
-                        if idx_ab != -1 and len(wx_hdr) >= idx_ab + 10:
-                            wx_len = wx_hdr[idx_ab + 3] | (wx_hdr[idx_ab + 4] << 8)
-                            if len(wx_hdr) < idx_ab + 6 + wx_len:
-                                wx_hdr += ser.read((idx_ab + 6 + wx_len) - len(wx_hdr))
-                            wx_pay = wx_hdr[idx_ab + 5:idx_ab + 5 + wx_len]
-                            wx_name = wx_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
+                        time.sleep(0.15)
+                        # 1. Exact wavex_cmd('I') that Tab 03 uses
+                        try:
+                            info_pay = wavex_cmd(ser, "I", b"", timeout=0.65)
+                            wx_hdr = info_pay
+                            wx_name = info_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
                             if wx_name.startswith("WAVEX DM-32"):
                                 detected_fw = "dm32_wavex"
                                 detected_var = "dm32"
                                 sys_summary = wx_name
+                        except Exception:
+                            pass
                         # 2. Open-UV5R-Mini ASCII CLI (!up info)
                         if not detected_fw:
                             ser.reset_input_buffer()
@@ -4421,25 +4423,7 @@ class UV5RStandaloneStudio:
                             ser.write(b"PROGRAMCOLORPROU")
                             ser.flush()
                             ack_p = ser.read(1)
-                            if ack_p != b"\x06":
-                                # If radio was already left in CPS mode, send 'E' to exit CPS and re-probe
-                                ser.write(b"E")
-                                ser.flush()
-                                time.sleep(0.15)
-                                ser.reset_input_buffer()
-                                ser.write(b"!up info\r\n")
-                                ser.flush()
-                                raw2 = ser.read(512).decode("latin1", errors="ignore")
-                                if "@sys " in raw2:
-                                    detected_fw = "openuv5r"
-                                    sys_summary = next((ln.strip() for ln in raw2.splitlines() if ln.strip().startswith("@sys ")), "")
-                                    detected_var = "nrfb05" if "kind=02" in sys_summary else ("nrf" if "kind=01" in sys_summary else "nrfb05")
-                                else:
-                                    ser.reset_input_buffer()
-                                    ser.write(b"PROGRAMCOLORPROU")
-                                    ser.flush()
-                                    ack_p = ser.read(1)
-                            if not detected_fw and ack_p == b"\x06":
+                            if ack_p == b"\x06":
                                 detected_fw = "stock_or_prog"
                                 try:
                                     ser.write(b"R\x00\x00\x10")
@@ -4455,8 +4439,6 @@ class UV5RStandaloneStudio:
                                     pass
                                 ser.write(b"E")
                                 ser.flush()
-                        if detected_fw:
-                            break
                 except Exception as _pe:
                     probe_err = str(_pe)
 
