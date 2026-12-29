@@ -4047,6 +4047,23 @@ class UV5RStandaloneStudio:
                             elif "kind=01" in sys_summary:
                                 detected_var = "nrf"
                         else:
+                            # WaveX DM-32 normal-mode binary Info query ('I' = 0x49)
+                            ser.reset_input_buffer()
+                            ser.write(b"\xAB\xCD\x49\x00\x00\x49")
+                            ser.flush()
+                            wx_hdr = ser.read(48)
+                            idx_ab = wx_hdr.find(b"\xAB\xCD\xC9")
+                            if idx_ab != -1 and len(wx_hdr) >= idx_ab + 10:
+                                wx_len = wx_hdr[idx_ab + 3] | (wx_hdr[idx_ab + 4] << 8)
+                                if len(wx_hdr) < idx_ab + 6 + wx_len:
+                                    wx_hdr += ser.read((idx_ab + 6 + wx_len) - len(wx_hdr))
+                                wx_pay = wx_hdr[idx_ab + 5:idx_ab + 5 + wx_len]
+                                wx_name = wx_pay[:24].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
+                                if wx_name.startswith("WAVEX DM-32"):
+                                    detected_fw = "dm32_wavex"
+                                    detected_var = "dm32"
+                                    sys_summary = wx_name
+                        if not detected_fw:
                             ser.reset_input_buffer()
                             ser.write(b"!up info\r\n")
                             ser.flush()
@@ -4096,6 +4113,12 @@ class UV5RStandaloneStudio:
                         _set_step(3, "[ OK ]", "#00E676", f"Open-UV5R-Mini live ({sys_summary[:48]})"),
                         _log_adv(f"CONNECTED: {sys_summary}"),
                         _log_adv("Radio is ON in normal mode and responding to all Studio tools (Waterfall, App Manager, Codeplug, Boot Logo)."),
+                    ))
+                elif detected_fw == "dm32_wavex":
+                    dlg.after(0, lambda: (
+                        _set_step(3, "[ OK ]", "#00E676", f"{sys_summary} connected in Normal Mode!"),
+                        _log_adv(f"CONNECTED: {sys_summary} (115200 baud PC link)."),
+                        _log_adv("TARGET auto-switched to Baofeng DM-32 / DM-32UV (WaveX / Stock)."),
                     ))
                 elif detected_fw == "dm32":
                     dlg.after(0, lambda: (
