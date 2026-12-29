@@ -4111,17 +4111,10 @@ class UV5RStandaloneStudio:
                         self._hotplug_probing = True
                         threading.Thread(target=self._silent_hotplug_probe, args=(new_dev, False), daemon=True).start()
                 elif cur_ports:
-                    # Cable stayed in PC: poll K1 jack every ~2.4s to detect radio power-off or K1 plug swap
-                    self._hb_ticks += 1
-                    if self._hb_ticks >= 2:
-                        self._hb_ticks = 0
-                        active_dev = self.port_var.get().strip() if hasattr(self, "port_var") else ""
-                        if active_dev not in cur_ports:
-                            active_dev = cur_ports[0]
-                            if hasattr(self, "port_var"):
-                                self.port_var.set(active_dev)
-                        self._hotplug_probing = True
-                        threading.Thread(target=self._silent_hotplug_probe, args=(active_dev, True), daemon=True).start()
+                    # Keep port set without hammering open/close (avoids Linux HUPCL DTR/RTS drops on K1 optocouplers)
+                    active_dev = self.port_var.get().strip() if hasattr(self, "port_var") else ""
+                    if active_dev not in cur_ports and hasattr(self, "port_var"):
+                        self.port_var.set(cur_ports[0])
 
             self.root.after(1200, _poll)
 
@@ -4387,7 +4380,14 @@ class UV5RStandaloneStudio:
                 raw = ""
                 try:
                     with serial.serial_for_url(chosen, 115200, timeout=1.0) as ser:
-                        time.sleep(0.05)
+                        try:
+                            import termios
+                            attrs = termios.tcgetattr(ser.fd)
+                            attrs[2] &= ~termios.HUPCL
+                            termios.tcsetattr(ser.fd, termios.TCSANOW, attrs)
+                        except Exception:
+                            pass
+                        time.sleep(0.08)
                         # 1. Exact wavex_cmd('I') handshake used by Tab 03 Download From Radio
                         try:
                             info_pay = wavex_cmd(ser, "I", b"", timeout=1.2)
