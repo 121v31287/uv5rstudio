@@ -11,13 +11,26 @@ android {
         applicationId = "com.uv5rstudio.rt950monitor"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.2"
+    }
+
+    signingConfigs {
+        create("permanent") {
+            storeFile = file("../release-key.jks")
+            storePassword = "rt950pass"
+            keyAlias = "rt950key"
+            keyPassword = "rt950pass"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("permanent")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("permanent")
         }
     }
     compileOptions {
