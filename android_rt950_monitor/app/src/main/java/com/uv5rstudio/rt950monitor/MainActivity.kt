@@ -800,24 +800,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPacketInspector(kind: String, headerTitle: String, bodyText: String, ts: String, rangeInfo: String?) {
-        val details = StringBuilder()
-        details.append("Mode: ").append(kind).append("
-")
-        details.append("Station / Flight: ").append(headerTitle).append("
-")
-        details.append("Received: ").append(ts).append("
-")
+        val lines = mutableListOf(
+            "Mode: $kind",
+            "Station / Flight: $headerTitle",
+            "Received: $ts"
+        )
         if (rangeInfo != null) {
-            details.append("From Pataskala, OH: ").append(rangeInfo).append("
-")
+            lines.add("From Pataskala, OH: $rangeInfo")
         }
-        details.append("
-Payload:
-").append(bodyText)
+        lines.add("")
+        lines.add("Payload:")
+        lines.add(bodyText)
 
         AlertDialog.Builder(this)
             .setTitle("$kind — $headerTitle")
-            .setMessage(details.toString())
+            .setMessage(lines.joinToString(separator = Character.toString(10.toChar())))
             .setPositiveButton("Copy Packet") { _, _ ->
                 val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cb.setPrimaryClip(ClipData.newPlainText("RF Packet", bodyText))
