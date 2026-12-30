@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var subText: TextView
     private lateinit var connectBtn: Button
     private lateinit var pollBtn: Button
+    private lateinit var modeBtn: Button
     private lateinit var feedLayout: LinearLayout
     private lateinit var acarsCountTv: TextView
     private lateinit var aprsCountTv: TextView
@@ -47,6 +48,8 @@ class MainActivity : AppCompatActivity() {
     private var unlockChar: BluetoothGattCharacteristic? = null
     private var isScanning = false
     private var isConnected = false
+    private var showAllText = false
+    private var txSeq = 1
 
     private val handler = Handler(Looper.getMainLooper())
     private val writeQueue: ArrayDeque<ByteArray> = ArrayDeque()
@@ -133,23 +136,39 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#00838F"))
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f).apply {
-                marginEnd = 16
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f).apply {
+                marginEnd = 10
             }
             setOnClickListener { ensurePermissionsAndScan() }
         }
 
         pollBtn = Button(this).apply {
-            text = "Refresh APRS/ACARS"
+            text = "Poll APRS"
             setBackgroundColor(Color.parseColor("#1E2D45"))
             setTextColor(Color.parseColor("#00E5FF"))
             setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { sendFerritePollSequence() }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = 10
+            }
+            setOnClickListener { sendFerritePollSequence(resetSeen = true) }
+        }
+
+        modeBtn = Button(this).apply {
+            text = "Smart"
+            setBackgroundColor(Color.parseColor("#1E2D45"))
+            setTextColor(Color.parseColor("#FFD54F"))
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f)
+            setOnClickListener {
+                showAllText = !showAllText
+                modeBtn.text = if (showAllText) "All Text" else "Smart"
+                sendFerritePollSequence(resetSeen = true)
+            }
         }
 
         btnRow.addView(connectBtn)
         btnRow.addView(pollBtn)
+        btnRow.addView(modeBtn)
         header.addView(btnRow)
         root.addView(header)
 
@@ -290,6 +309,7 @@ class MainActivity : AppCompatActivity() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 isConnected = true
+                txSeq = 1
                 runOnUiThread {
                     statusPill.text = "DISCOVERING"
                     subText.text = "Connected to ${g.device.name ?: "walkie-talkie"} — discovering 0xFFE0 services..."
@@ -319,7 +339,6 @@ class MainActivity : AppCompatActivity() {
             dataChar = svc.getCharacteristic(CHR_FFE1)
             unlockChar = svc.getCharacteristic(CHR_FF31)
 
-            // 1. Write Ferrite 0xFF31 unlock packet: [0x3F, 0x3F, 0x3F, 0x3F, 0x02] + 15 random bytes
             unlockChar?.let { uch ->
                 val unlockBytes = ByteArray(20)
                 unlockBytes[0] = 0x3F
@@ -335,7 +354,6 @@ class MainActivity : AppCompatActivity() {
                 g.writeCharacteristic(uch)
             }
 
-            // Enable notifications on 0xFFE1 after short settle
             handler.postDelayed({
                 dataChar?.let { dch ->
                     g.setCharacteristicNotification(dch, true)
@@ -369,33 +387,104 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun crc16Xmodem(data: ByteArray): Int {
+        var crc = 0x0000
+        for (b in data) {
+            crc = crc xor ((b.toInt() and 0xFF) shl 8)
+            for (bit in 0 until 8) {
+                crc = if ((crc and 0x8000) != 0) {
+                    ((crc shl 1) xor 0x1021) and 0xFFFF
+                } else {
+                    (crc shl 1) and 0xFFFF
+                }
+            }
+        }
+        return crc
+    }
+
+    private fun cobsEncodePacket(cmd: Int, seq: Int, payload: ByteArray): ByteArray {
+        val raw = ByteArrayOutputStream()
+        raw.write(cmd and 0xFF)
+        raw.write(seq and 0xFF)
+        raw.write(payload)
+        val crc = crc16Xmodem(raw.toByteArray())
+        // Little-endian CRC16 verified from captured Ferrite frames (02 02 -> 2f 5b)
+        raw.write(crc and 0xFF)
+        raw.write((crc shr 8) and 0xFF)
+
+        val src = raw.toByteArray()
+        val out = ByteArrayOutputStream()
+        var codeIdx = 0
+        out.write(0)
+        var code = 1
+        for (b in src) {
+            if (b == 0.toByte()) {
+                val arr = out.toByteArray()
+                arr[codeIdx] = code.toByte()
+                out.reset()
+                out.write(arr)
+                codeIdx = out.size()
+                out.write(0)
+                code = 1
+            } else {
+                out.write(b.toInt() and 0xFF)
+                code++
+                if (code == 0xFF) {
+                    val arr = out.toByteArray()
+                    arr[codeIdx] = code.toByte()
+                    out.reset()
+                    out.write(arr)
+                    codeIdx = out.size()
+                    out.write(0)
+                    code = 1
+                }
+            }
+        }
+        val finalArr = out.toByteArray()
+        finalArr[codeIdx] = code.toByte()
+        val result = ByteArray(finalArr.size + 1)
+        System.arraycopy(finalArr, 0, result, 0, finalArr.size)
+        result[finalArr.size] = 0x00
+        return result
+    }
+
+    private fun nextSeq(): Int {
+        val s = txSeq
+        txSeq = (txSeq % 254) + 1
+        return s
+    }
+
     private fun onReadyForFerriteSession() {
         runOnUiThread {
             statusPill.text = "LIVE BLE"
             statusPill.setTextColor(Color.parseColor("#00E676"))
             connectBtn.text = "Connected"
             connectBtn.setBackgroundColor(Color.parseColor("#2E7D32"))
-            subText.text = "Unlocked 0xFF31 & subscribed to 0xFFE1 — pulling APRS heard & live ACARS..."
+            subText.text = "Connected & unlocked — polling stored APRS stations & live ACARS..."
         }
-        sendFerritePollSequence()
+        sendFerritePollSequence(resetSeen = false)
     }
 
-    private fun sendFerritePollSequence() {
+    private fun sendFerritePollSequence(resetSeen: Boolean) {
         if (!isConnected || dataChar == null) return
-        // Exact Ferrite COBS session opening + take_cable("Ferrite Console") + Info + APRS HEARD + APRS MSGS + Live UI
+        if (resetSeen) {
+            seenStrings.clear()
+        }
+        txSeq = 1
         val pktOpen = byteArrayOf(0x03, 0x00)
         val pktTakeCable = hexToBytes("0401010101010101010101124665727269746520436f6e736f6c65350c00")
-        val pktInfo = hexToBytes("0502022f5b00")
-        val pktAprsHeard = hexToBytes("04500e080103c50f00")
-        val pktAprsMsgs = hexToBytes("05630f99b200")
-        val pktLiveUi = hexToBytes("0719033303e55500")
+        nextSeq() // seq 1 consumed by take_cable
+        val pktInfo = cobsEncodePacket(0x02, nextSeq(), byteArrayOf())
+        val pktHeard = cobsEncodePacket(0x50, nextSeq(), byteArrayOf(0x00))
+        val pktMsgs = cobsEncodePacket(0x63, nextSeq(), byteArrayOf(0x00, 0x00))
+        val pktUi = cobsEncodePacket(0x19, nextSeq(), byteArrayOf(0x33, 0x03))
 
         enqueueBlePacket(pktOpen)
         enqueueBlePacket(pktTakeCable)
         enqueueBlePacket(pktInfo)
-        enqueueBlePacket(pktAprsHeard)
-        enqueueBlePacket(pktAprsMsgs)
-        enqueueBlePacket(pktLiveUi)
+        enqueueBlePacket(pktHeard)
+        enqueueBlePacket(pktMsgs)
+        enqueueBlePacket(pktUi)
     }
 
     private fun enqueueBlePacket(pkt: ByteArray) {
@@ -458,32 +547,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun processDecodedFrame(frame: ByteArray) {
+        if (frame.isEmpty()) return
         frameCount++
+        val ty = frame[0].toInt() and 0xFF
         val ascii = String(frame, Charsets.ISO_8859_1)
-        // Extract printable runs (callsigns, APRS paths, ACARS flight text, screen lines)
-        val runs = Regex("""[\u0020-\u007E]{5,}""").findAll(ascii).map { it.value.trim() }.toList()
-        val aprsRegex = Regex("""([A-Z0-9]{3,9}(?:-[0-9]{1,2})?>[A-Z0-9-]+(?:,[A-Z0-9*-]+)*:[^\r\n]+)""")
-        val callsignRegex = Regex("""\b([A-Z]{1,2}\d[A-Z]{1,3}(?:-\d{1,2})?|N\d{1,5}[A-Z]{0,2}|[A-Z]{2}\d{2,4})\b""")
+
+        val quotedRegex = Regex(""""([^"]{2,64})"""")
+        val runsRegex = Regex("""[ -~]{4,}""")
+        val aprsRegex = Regex("""([A-Z0-9]{3,9}(?:-[0-9]{1,2})?>[A-Z0-9-]+(?:,[A-Z0-9*-]+)*:[^
+]+)""")
+        val callsignRegex = Regex("""([A-Z]{1,2}\d[A-Z]{1,3}(?:-\d{1,2})?|N\d{1,5}[A-Z]{0,2}|[A-Z]{2}\d{2,4})""")
+
+        val candidates = LinkedHashSet<String>()
+        for (m in quotedRegex.findAll(ascii)) {
+            val q = m.groupValues[1].trim()
+            if (q.length >= 2 && q !in setOf("Home", "A", "B", "FM", "NFM", "AM", "W", "H", "M", "L")) {
+                candidates.add(q)
+            }
+        }
+        for (m in runsRegex.findAll(ascii)) {
+            val r = m.value.trim()
+            if (!r.startsWith("screen ") && !r.startsWith("state ") && !r.startsWith("t ")) {
+                candidates.add(r)
+            }
+        }
 
         runOnUiThread {
             frameCountTv.text = frameCount.toString()
-            for (r in runs) {
-                if (r.startsWith("screen ") || r.startsWith("state ") || r.startsWith("t ")) continue
+            for (r in candidates) {
                 val aprs = aprsRegex.find(r)
                 if (aprs != null) {
                     val full = aprs.value
                     if (seenStrings.add(full)) {
                         aprsCount++
                         aprsCountTv.text = aprsCount.toString()
-                        val sender = full.substringBefore(">")
-                        addPacketCard("APRS", sender, full, "#00E676")
+                        addPacketCard("APRS", full.substringBefore(">"), full, "#00E676")
                     }
                     continue
                 }
                 val cs = callsignRegex.find(r)
-                if (cs != null && r.length >= 6 && !r.contains("Ferrite")) {
+                if (cs != null && !r.contains("Ferrite")) {
                     if (seenStrings.add(r)) {
-                        if (r.contains("/") || r.contains("ACARS") || r.matches(Regex(""".*\b[A-Z]{2}\d{2,4}\b.*"""))) {
+                        if (r.contains("/") || r.contains("ACARS") || r.matches(Regex(""".*[A-Z]{2}\d{2,4}.*"""))) {
                             acarsCount++
                             acarsCountTv.text = acarsCount.toString()
                             addPacketCard("ACARS", cs.value, r, "#00E5FF")
@@ -493,6 +598,11 @@ class MainActivity : AppCompatActivity() {
                             addPacketCard("APRS / STATION", cs.value, r, "#00E676")
                         }
                     }
+                    continue
+                }
+                if (showAllText && r.length >= 3 && seenStrings.add(r)) {
+                    val tag = "RX 0x${ty.toString(16).uppercase()}"
+                    addPacketCard(tag, r.take(28), r, "#FFD54F")
                 }
             }
         }
@@ -550,7 +660,7 @@ class MainActivity : AppCompatActivity() {
         card.addView(callTv)
         card.addView(bodyTv)
         feedLayout.addView(card, 0)
-        if (feedLayout.childCount > 120) {
+        if (feedLayout.childCount > 150) {
             feedLayout.removeViewAt(feedLayout.childCount - 1)
         }
     }
