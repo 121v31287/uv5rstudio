@@ -157,7 +157,7 @@ const btnFilter = document.getElementById("btnFilter");
 const feed = document.getElementById("feed");
 
 btnFilter.onclick = () => {
-  filterMode = filterMode === "ALL" ? "ACARS" : (filterMode === "ACARS" ? "APRS" : "ALL");
+  filterMode = filterMode === "ALL" ? "ACARS" : (filterMode === "ACARS" ? "APRS" : (filterMode === "APRS" ? "RAW" : "ALL"));
   btnFilter.textContent = "Show: " + filterMode;
   document.querySelectorAll(".pkt").forEach(el => {
     el.style.display = (filterMode === "ALL" || el.dataset.kind === filterMode) ? "block" : "none";
@@ -167,6 +167,9 @@ btnFilter.onclick = () => {
 document.getElementById("btnClear").onclick = () => {
   feed.innerHTML = "";
   counts = { acars: 0, aprs: 0, raw: 0 };
+  if (filterMode === "RAW") {
+    addCard("RAW", "BLE Frame", clean);
+  }
   updateStats();
 };
 
