@@ -461,9 +461,9 @@ class MainActivity : AppCompatActivity() {
         frameCount++
         val ascii = String(frame, Charsets.ISO_8859_1)
         // Extract printable runs (callsigns, APRS paths, ACARS flight text, screen lines)
-        val runs = Regex("[\x20-\x7E]{5,}").findAll(ascii).map { it.value.trim() }.toList()
-        val aprsRegex = Regex("([A-Z0-9]{3,9}(?:-[0-9]{1,2})?>[A-Z0-9-]+(?:,[A-Z0-9*-]+)*:[^\r\n]+)")
-        val callsignRegex = Regex("\b([A-Z]{1,2}\d[A-Z]{1,3}(?:-\d{1,2})?|N\d{1,5}[A-Z]{0,2}|[A-Z]{2}\d{2,4})\b")
+        val runs = Regex("""[\u0020-\u007E]{5,}""").findAll(ascii).map { it.value.trim() }.toList()
+        val aprsRegex = Regex("""([A-Z0-9]{3,9}(?:-[0-9]{1,2})?>[A-Z0-9-]+(?:,[A-Z0-9*-]+)*:[^\r\n]+)""")
+        val callsignRegex = Regex("""\b([A-Z]{1,2}\d[A-Z]{1,3}(?:-\d{1,2})?|N\d{1,5}[A-Z]{0,2}|[A-Z]{2}\d{2,4})\b""")
 
         runOnUiThread {
             frameCountTv.text = frameCount.toString()
@@ -483,7 +483,7 @@ class MainActivity : AppCompatActivity() {
                 val cs = callsignRegex.find(r)
                 if (cs != null && r.length >= 6 && !r.contains("Ferrite")) {
                     if (seenStrings.add(r)) {
-                        if (r.contains("/") || r.contains("ACARS") || r.matches(Regex(".*\b[A-Z]{2}\d{2,4}\b.*"))) {
+                        if (r.contains("/") || r.contains("ACARS") || r.matches(Regex(""".*\b[A-Z]{2}\d{2,4}\b.*"""))) {
                             acarsCount++
                             acarsCountTv.text = acarsCount.toString()
                             addPacketCard("ACARS", cs.value, r, "#00E5FF")
