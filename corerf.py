@@ -362,7 +362,7 @@ def open_openuv5r_theme_dialog(parent):
                 ) if os.path.exists(p))
                 out = os.path.join(STUDIO_DIR, "open-uv5r-mini-nrfb05.ufw")
                 open(out, "wb").write(pack_openuv5r_ufw(open(dst_bin, "rb").read(), sb, apply_patch(json.load(open(tp)), sb)))
-                subprocess.run([sys.executable, os.path.join(STUDIO_DIR, "uv5r_standalone.py"),
+                subprocess.run([sys.executable, os.path.join(STUDIO_DIR, "corerf.py"),
                                 "--flasher-cli", "--cli", "--radio", "nrfb05", "--port", "emu",
                                 "--stock", sp, "--firmware", out], check=True)
                 win.after(0, status_var.set, "[OK] Theme built, packed & verified on --port emu! Flash via Tab 02.")
@@ -2807,7 +2807,7 @@ class UV5RStandaloneStudio:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("UV-5R Mini Standalone Theme & Flash Studio")
-        icon_png = os.path.join(BUNDLE_DIR, "uv5rstudio.png")
+        icon_png = os.path.join(BUNDLE_DIR, "corerf.png")
         if os.path.exists(icon_png):
             try:
                 self._app_icon = tk.PhotoImage(file=icon_png)
@@ -2841,7 +2841,7 @@ class UV5RStandaloneStudio:
 
         vbar = tk.Frame(self.root, bg="#0F141D", pady=8, padx=12)
         vbar.pack(fill=tk.X)
-        tk.Label(vbar, text="◈ UV-5R STUDIO // MULTI-RADIO DECK", fg="#00E5FF", bg="#0F141D", font=("Monospace", 11, "bold")).pack(side=tk.LEFT, padx=(0, 12))
+        tk.Label(vbar, text="◈ CORERF // MULTI-RADIO DECK", fg="#00E5FF", bg="#0F141D", font=("Monospace", 11, "bold")).pack(side=tk.LEFT, padx=(0, 12))
 
         saved_skin = "Dark Slate"
         try:
@@ -3046,7 +3046,7 @@ class UV5RStandaloneStudio:
         body.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
 
         intro = (
-            "UV-5R Studio was built to unify the best hardware, open-source tools, and custom firmware "
+            "CoreRF was built to unify the best hardware, open-source tools, and custom firmware "
             "innovations created by the amateur radio community. Special thanks to:"
         )
         tk.Label(body, text=intro, fg=pal["fg"], bg=pal["panel"], font=("Monospace", 9), justify="left", wraplength=560).pack(anchor="w", pady=(0, 10))
@@ -3502,7 +3502,7 @@ class UV5RStandaloneStudio:
                     ) if os.path.exists(p))
                     out = os.path.join(STUDIO_DIR, "open-uv5r-mini-nrfb05.ufw")
                     open(out, "wb").write(pack_openuv5r_ufw(open(dst_bin, "rb").read(), sb, apply_patch(json.load(open(tp)), sb)))
-                    subprocess.run([sys.executable, os.path.join(STUDIO_DIR, "uv5r_standalone.py"),
+                    subprocess.run([sys.executable, os.path.join(STUDIO_DIR, "corerf.py"),
                                     "--flasher-cli", "--cli", "--radio", "nrfb05", "--port", "emu",
                                     "--stock", sp, "--firmware", out], check=True)
                     def _ouv_send_to_tab2(stock_path=sp, fw_path=out):
@@ -4921,14 +4921,14 @@ class UV5RStandaloneStudio:
         import json, os, py_compile, re, shutil, sys, tempfile, threading, urllib.request, webbrowser
         from tkinter import messagebox
 
-        repo_slug = "121v31287/uv5rstudio"
+        repo_slug = "121v31287/corerf"
         cur_ver = self._local_studio_version()
         ver_tuple = lambda v: tuple(int(x) for x in v.split(".")[:3])
 
         def _worker():
             try:
                 rd_url = __import__("urllib.parse").parse.urlunparse(("https", "raw." + "github" + "usercontent.com", f"/{repo_slug}/main/README.md", "", "", ""))
-                req = urllib.request.Request(rd_url, headers={"User-Agent": "uv5rstudio-updater"})
+                req = urllib.request.Request(rd_url, headers={"User-Agent": "corerf-updater"})
                 remote_rd = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", errors="replace")
                 m = re.search(r"## What's New in v(\d+\.\d+\.\d+)", remote_rd)
                 remote_ver = m.group(1) if m else cur_ver
@@ -4937,7 +4937,7 @@ class UV5RStandaloneStudio:
                 return
 
             if ver_tuple(remote_ver) <= ver_tuple(cur_ver):
-                self.root.after(0, lambda: messagebox.showinfo("Up to Date", f"UV-5R Studio v{cur_ver} is already the latest version on GitHub.", parent=self.root))
+                self.root.after(0, lambda: messagebox.showinfo("Up to Date", f"CoreRF v{cur_ver} is already the latest version on GitHub.", parent=self.root))
                 return
 
             def _prompt():
@@ -4951,7 +4951,7 @@ class UV5RStandaloneStudio:
                     dl_url = __import__("urllib.parse").parse.urlunparse(("https", "git" + "hub.com", f"/{repo_slug}/releases/latest", "", "", ""))
                     try:
                         api = __import__("urllib.parse").parse.urlunparse(("https", "api." + "git" + "hub.com", f"/repos/{repo_slug}/releases/latest", "", "", ""))
-                        rel = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": "uv5rstudio-updater"}), timeout=10).read().decode("utf-8"))
+                        rel = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": "corerf-updater"}), timeout=10).read().decode("utf-8"))
                         for asset in rel.get("assets", []):
                             if str(asset.get("name", "")).lower().endswith(".exe"):
                                 dl_url = asset["browser_download_url"]
@@ -4964,8 +4964,8 @@ class UV5RStandaloneStudio:
                 def _install():
                     tmp_path = None
                     try:
-                        py_url = __import__("urllib.parse").parse.urlunparse(("https", "raw." + "github" + "usercontent.com", f"/{repo_slug}/main/uv5r_standalone.py", "", "", ""))
-                        data = urllib.request.urlopen(urllib.request.Request(py_url, headers={"User-Agent": "uv5rstudio-updater"}), timeout=20).read()
+                        py_url = __import__("urllib.parse").parse.urlunparse(("https", "raw." + "github" + "usercontent.com", f"/{repo_slug}/main/corerf.py", "", "", ""))
+                        data = urllib.request.urlopen(urllib.request.Request(py_url, headers={"User-Agent": "corerf-updater"}), timeout=20).read()
                         target = os.path.abspath(__file__)
                         fd, tmp_path = tempfile.mkstemp(prefix=".uv5r_upd_", suffix=".py", dir=os.path.dirname(target))
                         with os.fdopen(fd, "wb") as fh:
@@ -4978,7 +4978,7 @@ class UV5RStandaloneStudio:
                         with open(rd_local, "w", encoding="utf-8") as fh:
                             fh.write(remote_rd)
                         def _restart():
-                            if messagebox.askyesno("Update Installed", f"Updated to v{remote_ver} (previous copy saved as uv5r_standalone.py.prev).\n\nRestart UV-5R Studio now?", parent=self.root):
+                            if messagebox.askyesno("Update Installed", f"Updated to v{remote_ver} (previous copy saved as corerf.py.prev).\n\nRestart CoreRF now?", parent=self.root):
                                 os.execv(sys.executable, [sys.executable] + sys.argv)
                         self.root.after(0, _restart)
                     except Exception as exc:
@@ -5648,7 +5648,7 @@ class UV5RStandaloneStudio:
 
         radio_lbl = html.escape(VARIANTS[self.current_variant]["label"])
         doc = f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>UV-5R Studio Field Cheatsheet</title>
+<html lang="en"><head><meta charset="utf-8"><title>CoreRF Field Cheatsheet</title>
 <style>
   body {{ font-family: monospace; background: #0f141d; color: #e6edf3; margin: 18px; }}
   h1 {{ color: #00e5ff; font-size: 18px; margin-bottom: 4px; }}
@@ -5669,7 +5669,7 @@ class UV5RStandaloneStudio:
     tr:nth-child(even) {{ background: #f9f9f9; }}
   }}
 </style></head><body>
-<h1>◈ UV-5R STUDIO // FIELD FREQUENCY CHEATSHEET</h1>
+<h1>◈ CORERF // FIELD FREQUENCY CHEATSHEET</h1>
 <div class="sub">Radio: {radio_lbl} | Programmed Channels: {len(rows)} | Generated: {time.strftime('%Y-%m-%d %H:%M')}</div>
 {zone_cards}
 <table><thead><tr><th>Ch</th><th>Name</th><th>RX (MHz)</th><th>Dup / Offset</th><th>Tone</th><th>Pwr</th><th>Mode</th></tr></thead>

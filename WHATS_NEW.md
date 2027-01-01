@@ -1,4 +1,4 @@
-# What's New in UV-5R Studio (v1.55.2)
+# What's New in CoreRF (v1.55.2)
 
 ## v1.55.0 - v1.55.2 — Radtel RT-950 Pro (Ferrite) & .ferrite-codeplug Support
 * Added Radtel RT-950 / RT-950 Pro (Ferrite / Stock) (999 channels) to the Active Radio selector and Radio Doctor (115200 baud INFO handshake).

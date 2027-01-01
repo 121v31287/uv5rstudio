@@ -17,5 +17,5 @@ if %errorlevel% neq 0 (
     python -m pip install pyserial pillow
 )
 
-start "" pythonw uv5r_standalone.py
+start "" pythonw corerf.py
 exit /b 0

@@ -1,4 +1,4 @@
-# UV-5R Studio // Multi-Radio RF Deck (v1.55.2)
+# CoreRF // Multi-Radio RF Deck (v1.55.2)
 
 Cross-platform desktop studio for flashing firmware, reading/writing codeplugs over USB, converting multi-mode channel lineups, customizing LCD themes & boot logos, and streaming live RF waterfalls across multiple handheld radios.
 
@@ -17,5 +17,5 @@ Cross-platform desktop studio for flashing firmware, reading/writing codeplugs o
 
 ## Quick Start
     git clone https://github.com
-    cd uv5rstudio
-    python3 uv5r_standalone.py
+    cd corerf
+    python3 corerf.py

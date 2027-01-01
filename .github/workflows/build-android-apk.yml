@@ -22,7 +22,7 @@ jobs:
       - name: Generate Deterministic Keystore & Build Debug APK
         working-directory: android_rt950_monitor
         run: |
-          keytool -genkey -v -keystore release-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias rt950key -storepass rt950pass -keypass rt950pass -dname "CN=UV5RStudio, OU=RF, O=UV5RStudio, L=Pataskala, ST=OH, C=US"
+          keytool -genkey -v -keystore release-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias rt950key -storepass rt950pass -keypass rt950pass -dname "CN=CoreRF, OU=RF, O=CoreRF, L=Pataskala, ST=OH, C=US"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           gradle assembleDebug
       - name: Upload RT950Monitor-debug.apk
